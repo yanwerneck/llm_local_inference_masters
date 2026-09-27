@@ -1,0 +1,12 @@
+{
+  "runtime": "ollama",
+  "base_url": "http://127.0.0.1:11434",
+  "model": "qwen05b-gguf",
+  "tokenizer": "/workspace/models/Qwen2.5-0.5B-Instruct",
+  "context_window": 4096,
+  "cache_policy": "enabled-recorded (Ollama model resident policy; verify server.log)",
+  "runtime_version": "Ollama local; record ollama version",
+  "model_artifact": "arthuravianna/Qwen2.5-0.5B-Instruct.gguf; GGUF local; SHA-256 registrado pelo make verify-gguf",
+  "server_command": "ollama serve; alias qwen05b-gguf criado previamente a partir do GGUF local",
+  "notes": "Modelo leve ideal para testes rápidos e smoke tests em todos os runtimes."
+}

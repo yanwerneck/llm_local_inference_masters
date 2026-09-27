@@ -14,7 +14,7 @@ SHELL := /bin/bash
 BENCH_VENV ?= $(CURDIR)/.venv
 SYSTEM_PYTHON ?= python3
 PYTHON ?= $(BENCH_VENV)/bin/python
-HF ?= $(BENCH_VENV)/bin/hf
+HF ?= hf
 LLAMA_CPP_DIR ?= /workspace/llama.cpp
 LLAMA_CPP_BUILD_DIR ?= $(LLAMA_CPP_DIR)/build
 LLAMA_VENV ?= /workspace/llama-cpp-venv
@@ -30,8 +30,10 @@ QUANTIZE_THREADS ?= $(shell nproc 2>/dev/null || echo 1)
 MODEL_SIZE ?= 7B
 MODEL_7B_GGUF ?= /workspace/models/Qwen2.5-7B-Instruct-Q8_0/Qwen2.5-7B-Instruct-Q8_0.gguf
 MODEL_14B_GGUF ?= /workspace/models/Qwen2.5-14B-Instruct-Q8_0.gguf
+MODEL_0_5B_GGUF ?= /workspace/models/Qwen2.5-0.5B-Instruct.gguf
 MODEL_7B_TOKENIZER ?= /workspace/models/Qwen2.5-7B-Instruct-original
 MODEL_14B_TOKENIZER ?= /workspace/models/Qwen2.5-14B-tokenizer
+MODEL_0_5B_TOKENIZER ?= /workspace/models/Qwen2.5-0.5B-Instruct
 VLLM_EXTRA_ARGS ?=
 LLAMA_EXTRA_ARGS ?=
 OLLAMA_EXTRA_ARGS ?=
@@ -68,15 +70,49 @@ OLLAMA_MODEL_DIR ?= $(MODEL_14B_GGUF)
 OLLAMA_CONFIG ?= configs/ollama-14b-gguf.json
 OLLAMA_LAUNCH ?= configs/launch-ollama-14b-gguf.json
 OLLAMA_MODEL_NAME ?= qwen14b-q8-gguf
+else ifeq ($(MODEL_SIZE),0.5B)
+GGUF_FILE := $(MODEL_0_5B_GGUF)
+TOKENIZER_DIR ?= $(MODEL_0_5B_TOKENIZER)
+HF_GGUF_REPO ?= arthuravianna/Qwen2.5-0.5B-Instruct.gguf
+HF_GGUF_FILENAME ?= Qwen2.5-0.5B-Instruct.gguf
+HF_TOKENIZER_MODEL ?= Qwen/Qwen2.5-0.5B-Instruct
+VLLM_MODEL_DIR ?= $(MODEL_0_5B_GGUF)
+VLLM_CONFIG ?= configs/vllm-0.5b-gguf.json
+VLLM_LAUNCH ?= configs/launch-vllm-0.5b-gguf.example.json
+LLAMA_MODEL_DIR ?= $(MODEL_0_5B_GGUF)
+LLAMA_CONFIG ?= configs/llamacpp-0.5b-gguf.json
+LLAMA_LAUNCH ?= configs/launch-llamacpp-0.5b-gguf.json
+OLLAMA_MODEL_DIR ?= $(MODEL_0_5B_GGUF)
+OLLAMA_CONFIG ?= configs/ollama-0.5b-gguf.json
+OLLAMA_LAUNCH ?= configs/launch-ollama-0.5b-gguf.json
+OLLAMA_MODEL_NAME ?= qwen05b-gguf
+else ifeq ($(MODEL_SIZE),0_5B)
+GGUF_FILE := $(MODEL_0_5B_GGUF)
+TOKENIZER_DIR ?= $(MODEL_0_5B_TOKENIZER)
+HF_GGUF_REPO ?= arthuravianna/Qwen2.5-0.5B-Instruct.gguf
+HF_GGUF_FILENAME ?= Qwen2.5-0.5B-Instruct.gguf
+HF_TOKENIZER_MODEL ?= Qwen/Qwen2.5-0.5B-Instruct
+VLLM_MODEL_DIR ?= $(MODEL_0_5B_GGUF)
+VLLM_CONFIG ?= configs/vllm-0.5b-gguf.json
+VLLM_LAUNCH ?= configs/launch-vllm-0.5b-gguf.example.json
+LLAMA_MODEL_DIR ?= $(MODEL_0_5B_GGUF)
+LLAMA_CONFIG ?= configs/llamacpp-0.5b-gguf.json
+LLAMA_LAUNCH ?= configs/launch-llamacpp-0.5b-gguf.json
+OLLAMA_MODEL_DIR ?= $(MODEL_0_5B_GGUF)
+OLLAMA_CONFIG ?= configs/ollama-0.5b-gguf.json
+OLLAMA_LAUNCH ?= configs/launch-ollama-0.5b-gguf.json
+OLLAMA_MODEL_NAME ?= qwen05b-gguf
 else
-$(error MODEL_SIZE deve ser 7B ou 14B)
+$(error MODEL_SIZE deve ser 7B, 14B ou 0.5B)
 endif
 # Qwen2.5: KV em FP16/BF16: 2(K,V) × camadas × cabeças KV × dimensão da cabeça × bytes.
 # O sweep usa este coeficiente para converter o passo de memória em tokens.
 ifeq ($(MODEL_SIZE),7B)
 KV_BYTES_PER_TOKEN ?= 57344
-else
+else ifeq ($(MODEL_SIZE),14B)
 KV_BYTES_PER_TOKEN ?= 196608
+else
+KV_BYTES_PER_TOKEN ?= 86016
 endif
 # A imagem do pod normalmente expõe vLLM no PATH. O launch JSON usa o nome
 # `vllm`, evitando depender do caminho do venv usado para construir a imagem.

@@ -1,0 +1,23 @@
+[
+  "vllm",
+  "serve",
+  "/workspace/models/Qwen2.5-0.5B-Instruct.gguf",
+  "--load-format",
+  "gguf",
+  "--quantization",
+  "gguf",
+  "--tokenizer",
+  "/workspace/models/Qwen2.5-0.5B-Instruct",
+  "--served-model-name",
+  "qwen05b-gguf",
+  "--host",
+  "127.0.0.1",
+  "--port",
+  "8000",
+  "--max-model-len",
+  "4096",
+  "--max-num-seqs",
+  "1",
+  "--gpu-memory-utilization",
+  "0.95"
+]

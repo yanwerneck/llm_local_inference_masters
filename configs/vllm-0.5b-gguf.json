@@ -1,0 +1,12 @@
+{
+  "runtime": "vllm",
+  "base_url": "http://127.0.0.1:8000",
+  "model": "qwen05b-gguf",
+  "tokenizer": "/workspace/models/Qwen2.5-0.5B-Instruct",
+  "context_window": 4096,
+  "cache_policy": "enabled-recorded (vLLM default observed; verify in server.log)",
+  "runtime_version": "vLLM local; record version in server.log",
+  "model_artifact": "arthuravianna/Qwen2.5-0.5B-Instruct.gguf; GGUF local; SHA-256 registrado pelo make verify-gguf",
+  "server_command": "vllm serve /workspace/models/Qwen2.5-0.5B-Instruct.gguf --load-format gguf --quantization gguf --tokenizer /workspace/models/Qwen2.5-0.5B-Instruct --served-model-name qwen05b-gguf --host 127.0.0.1 --port 8000 --max-model-len 4096 --max-num-seqs 1 --gpu-memory-utilization 0.95",
+  "notes": "Modelo de teste rápido, adequado para smoke e benchmark leve em CPU/GPU pequena."
+}
