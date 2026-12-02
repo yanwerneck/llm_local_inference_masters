@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import struct
 import tempfile
 import unittest
+from contextlib import nullcontext
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -107,6 +110,32 @@ class P2CampaignTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("-lv") + 1], "4")
         smoke = p2.parse_args(["--model-path", "model.gguf", "--smoke", "--no-require-gpu"])
         self.assertNotIn("--device", p2.server_args(smoke, cfg))
+
+    def test_confirmation_startup_uses_its_cuda_log_when_gpu_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            log = output / "server-confirm-b1-A.log"
+            log.write_text("CUDA0: NVIDIA GeForce RTX 4090\noffloaded 29/29 layers to GPU\n")
+            args = p2.parse_args(["--model-path", "model.gguf", "--require-gpu"])
+
+            class FakeTelemetry:
+                def sample(self, *_args, **_kwargs):
+                    return nullcontext()
+
+            proc = object()
+            rows = []
+            cfg = {"layers": 999, "threads": 5, "batch": 256,
+                   "ubatch": 128, "flash_attention": False}
+            with patch.object(p2, "wait_ready", return_value=0.25) as wait_ready:
+                row = p2.start_confirmation(args, proc, FakeTelemetry(), 1, "A", cfg,
+                                            rows, output, 28)
+            wait_ready.assert_called_once_with(args.url, proc, args.startup_timeout)
+            self.assertTrue(row["success"])
+            self.assertTrue(row["gpu_backend_verified"])
+            self.assertEqual(row["offloaded_layers"], 29)
+            self.assertEqual(rows, [row])
+            saved = [json.loads(line) for line in (output / "startup.jsonl").read_text().splitlines()]
+            self.assertEqual(saved, [row])
 
 
 if __name__ == "__main__":

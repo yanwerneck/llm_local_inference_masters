@@ -175,6 +175,8 @@ def wait_ready(url, proc, timeout):
 
 def start_and_wait(url, proc, timeout, telemetry, metadata, rows, output, log_path=None,
                    require_gpu=False, model_block_count=None):
+    if require_gpu and log_path is None:
+        raise ValueError("log_path is required to verify CUDA/offload in formal mode")
     started = time.monotonic()
     try:
         with telemetry.sample("startup", metadata):
@@ -471,6 +473,17 @@ def start_server(args, cfg, log_path):
     return proc, log
 
 
+def start_confirmation(args, proc, telemetry, block, condition, cfg, startup_rows,
+                       output_dir, model_block_count):
+    """Validate confirmation server startup using its own log file."""
+    log_path = output_dir / f"server-confirm-b{block}-{condition}.log"
+    metadata = {"phase": "confirmation_startup", "block": block,
+                "condition": condition, "config": cfg}
+    return start_and_wait(args.url, proc, args.startup_timeout, telemetry, metadata,
+                          startup_rows, output_dir / "startup.jsonl", log_path=log_path,
+                          require_gpu=args.require_gpu, model_block_count=model_block_count)
+
+
 def stop_server(proc, log):
     if proc.poll() is None:
         proc.terminate()
@@ -638,11 +651,8 @@ def execute(args):
             for position, (condition, cfg) in enumerate(order):
                 proc, log = start_server(args, cfg, args.output / f"server-confirm-b{block}-{condition}.log")
                 try:
-                    start_and_wait(args.url, proc, args.startup_timeout, telemetry,
-                                   {"phase": "confirmation_startup", "block": block,
-                                    "condition": condition, "config": cfg}, startup_rows,
-                                   args.output / f"server-confirm-b{block}-{condition}.log",
-                                   require_gpu=args.require_gpu, model_block_count=pre["model_block_count"])
+                    start_confirmation(args, proc, telemetry, block, condition, cfg,
+                                       startup_rows, args.output, pre["model_block_count"])
                     diagnostics = collect_diagnostics(args, telemetry,
                                                       confirmation_prompts[block - 1], cfg,
                                                       {"block": block, "condition": condition,
