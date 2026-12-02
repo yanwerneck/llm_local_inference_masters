@@ -8,6 +8,7 @@ Explica o que é medido e como interpretar os resultados.
 
 - [Bench explicado — HTML](benchmark/bench-explicado.html) · [fonte Markdown](benchmark/bench-explicado.md)
 - [Metodologia — HTML](benchmark/metodologia.html) · [fonte Markdown](benchmark/metodologia.md)
+- [Protocolo P2 llama.cpp](benchmark/protocolo-p2-llama.md) · campanha serial, validação e demonstração A/B
 - [Resultados da rodada no Pod](benchmark/resultados-pod-20260922.md)
 
 ## Make e execução

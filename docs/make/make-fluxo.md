@@ -115,6 +115,16 @@ make quick-sweep-ollama MODEL_SIZE=7B
 
 O sweep rápido testa os pontos de 1024 e 5489 tokens até o limite padrão de 8192, com 1 requisição, 1 repetição e nenhum aquecimento por ponto. É diagnóstico de integração, não resultado estatístico nem substituto do sweep formal.
 
+### Campanha dedicada P2 de llama.cpp
+
+`check-p2-llama` valida um GGUF e runtime locais e exige `httpx`, `psutil` e GuideLLM 0.7.4 no `PYTHON`; não baixa nem prepara artefatos. `bench-p2-llama` executa a campanha OFAT, confirmação pareada e relatório descritos em [Protocolo P2](../benchmark/protocolo-p2-llama.md). Use uma pasta de saída nova. `smoke-p2-llama` reduz tuning e confirmação e marca os resultados como validação técnica não acadêmica. `demo-p2-llama` reinicia baseline/configuração escolhida e apresenta uma chamada A/B ao vivo a partir de um manifesto completo.
+
+```bash
+make check-p2-llama MODEL_SIZE=7B
+make bench-p2-llama MODEL_SIZE=7B P2_OUTPUT_DIR=results/p2-llama
+make demo-p2-llama P2_OUTPUT_DIR=results/p2-llama
+```
+
 ## 6. Argumentos experimentais
 
 Os launchers JSON fornecem a configuração base. Variáveis `VLLM_EXTRA_ARGS`, `LLAMA_EXTRA_ARGS` e `OLLAMA_EXTRA_ARGS` são acrescentadas ao argv sem serem sanitizadas ou corrigidas.

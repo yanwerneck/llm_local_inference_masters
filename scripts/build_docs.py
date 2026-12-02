@@ -10,6 +10,7 @@ STYLE = """
 PAGES = [
     ("benchmark/metodologia", "Como funciona o benchmark"),
     ("benchmark/bench-explicado", "Bench explicado: base, replay e sweep"),
+    ("benchmark/protocolo-p2-llama", "Problema 2: campanha P2 llama.cpp"),
     ("engenharia/git-runpod", "Git no RunPod"),
     ("engenharia/codigo-explicado", "O código explicado em detalhes"),
     ("make/make-fluxo", "Fluxo completo do Makefile"),
@@ -24,6 +25,6 @@ for relative, title in PAGES:
     body = body.replace("<table>", '<div class="table-wrap"><table>').replace("</table>", "</table></div>")
     def link(path):
         return os.path.relpath(ROOT / path, output_path.parent).replace(os.sep, "/")
-    page = f'''<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{STYLE}</style></head><body><main><div class="eyebrow">CHATBOT RUNTIME BENCH · GUIDELLM · UM USUÁRIO</div><nav class="nav"><a href="{link('docs/benchmark/bench-explicado.html')}">Bench explicado</a><a href="{link('docs/benchmark/metodologia.html')}">Método</a><a href="{link('docs/make/make-fluxo.html')}">Make</a><a href="{link('docs/engenharia/git-runpod.html')}">Git no pod</a><a href="{link('README.md')}">Instalação e execução</a></nav>{body}<footer>HTML autônomo, sem telemetria ou dependências externas. Fontes e limitações no texto. Editável em Markdown; gere novamente com python scripts/build_docs.py.</footer></main></body></html>'''
+    page = f'''<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title><style>{STYLE}</style></head><body><main><div class="eyebrow">CHATBOT RUNTIME BENCH · GUIDELLM · UM USUÁRIO</div><nav class="nav"><a href="{link('docs/benchmark/bench-explicado.html')}">Bench explicado</a><a href="{link('docs/benchmark/metodologia.html')}">Método</a><a href="{link('docs/benchmark/protocolo-p2-llama.html')}">Problema 2 llama.cpp</a><a href="{link('docs/make/make-fluxo.html')}">Make</a><a href="{link('docs/engenharia/git-runpod.html')}">Git no pod</a><a href="{link('README.md')}">Instalação e execução</a></nav>{body}<footer>HTML autônomo, sem telemetria ou dependências externas. Fontes e limitações no texto. Editável em Markdown; gere novamente com python scripts/build_docs.py.</footer></main></body></html>'''
     output_path.write_text(page, encoding="utf-8")
     print(output_path)

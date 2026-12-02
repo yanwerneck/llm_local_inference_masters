@@ -200,20 +200,27 @@ def timed_request(cfg, secret, timeout, prompt, output, process_origin=None):
                 raise ValueError("Stream incompleto ou sem conteúdo.")
             usage = result["stream_usage"]
             valid_usage = isinstance(usage, dict) and all(
-                type(usage.get(k)) is int and usage[k] >= 0
-                for k in ("prompt_tokens", "completion_tokens", "total_tokens"))
+                type(usage.get(k)) is int and usage[k] > 0
+                for k in ("prompt_tokens", "completion_tokens"))
             result["usage_observed"] = valid_usage
+            if not valid_usage:
+                raise ValueError("Usage ausente ou sem contagens positivas de prompt/completion/total.")
             if valid_usage:
                 result["completion_tokens"] = usage["completion_tokens"]
                 result["prompt_tokens"] = usage["prompt_tokens"]
-                result["total_tokens"] = usage["total_tokens"]
+                result["total_tokens"] = (
+                    usage.get("total_tokens")
+                    if type(usage.get("total_tokens")) is int and usage["total_tokens"] > 0
+                    else usage["prompt_tokens"] + usage["completion_tokens"]
+                )
                 result["time_to_first_token_seconds"] = ((result["first_token_time"] - started)
                                                            if result["first_token_time"] is not None else None)
                 if result["completion_tokens"] > 1 and result.get("last_token_time") is not None:
                     result["generation_time_seconds"] = result["last_token_time"] - result["first_token_time"]
                     result["mean_itl_ms"] = 1000 * result["generation_time_seconds"] / (result["completion_tokens"] - 1)
                 if result["generation_time_seconds"] and result["generation_time_seconds"] > 0:
-                    result["decode_tokens_per_second"] = result["completion_tokens"] / result["generation_time_seconds"]
+                    result["decode_tokens_per_second"] = ((result["completion_tokens"] - 1) /
+                                                            result["generation_time_seconds"])
                 if result["end_to_end_latency_seconds"] > 0:
                     result["end_to_end_tokens_per_second"] = result["completion_tokens"] / result["end_to_end_latency_seconds"]
                 from reporting import derived

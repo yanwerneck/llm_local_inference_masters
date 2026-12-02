@@ -1,4 +1,8 @@
-"""Teste HTTP/SSE local com GuideLLM real; não usa GPU nem mede um modelo real."""
+"""Teste do cliente HTTP/SSE contra servidor local; não usa GPU nem modelo real.
+
+GuideLLM 0.7.4 é verificado como dependência fixada, mas este fluxo da aplicação
+usa o cliente próprio em bench.py. O contrato do CLI GuideLLM tem teste separado.
+"""
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -118,8 +122,10 @@ def main():
             assert (result.parent / "gpu-summary.json").exists()
             csv_dir = result.parents[1] / "csv"
             html_dir = result.parents[1] / "html"
-            assert (html_dir / "telemetry-memory.svg").exists()
-            assert (html_dir / "telemetry-gpu-util.svg").exists()
+            # Sem nvidia-smi disponível, não há amostras para criar gráficos SVG.
+            assert not (html_dir / "telemetry-memory.svg").exists()
+            assert not (html_dir / "telemetry-gpu-util.svg").exists()
+            assert "Sem amostras válidas" in (html_dir / "summary.html").read_text()
             kv = (csv_dir / "kv-cache.csv").read_text()
             assert "vllm:kv_cache_usage_perc" in kv, kv
             assert "vllm:gpu_cache_usage_perc" not in kv, kv
@@ -141,27 +147,20 @@ def main():
                                        "--smoke", "--scenarios", "short", "--warmup", "1", "--results", str(folder / mode)],
                                       capture_output=True, text=True, timeout=180)
                 if mode == "missing_usage":
-                    assert proc.returncode == 0, (mode, proc.stdout, proc.stderr)
-                    result = next((folder / mode).glob("**/json/summary.json"))
-                    rows = json.loads(result.read_text())
-                    measure = next(row for row in rows if row["phase"] == "measure")
-                    assert measure["decode_tokens_per_second_sample_count"] == 0, measure
-                    assert measure["end_to_end_tokens_per_second_p50"] is None, measure
+                    assert proc.returncode != 0, (mode, proc.stdout)
+                    assert "Usage ausente" in proc.stderr, proc.stderr
+                    partial = next((folder / mode).glob("**/json/first-request.json"))
+                    partial = json.loads(partial.read_text())
+                    assert partial["status"] == "failed", partial
+                    assert partial["usage_observed"] is False, partial
+                    continue
                 else:
                     assert proc.returncode != 0, (mode, proc.stdout)
                 manifest = next((folder / mode).glob("**/json/manifest.json"))
-                expected_status = "complete" if mode == "missing_usage" else "failed"
-                assert json.loads(manifest.read_text())["status"] == expected_status
+                assert json.loads(manifest.read_text())["status"] == "failed"
                 if mode == "failure":
                     failed_summary = next(row for row in json.loads((manifest.parent / "summary.json").read_text()) if row["phase"] == "measure")
                     assert failed_summary["errored_request_count"] >= 1, failed_summary
-                else:
-                    missing_summary = json.loads((manifest.parent / "summary.json").read_text())
-                    assert missing_summary, missing_summary
-                    partial = json.loads((manifest.parent / "first-request.json").read_text())
-                    assert partial["status"] == "complete"
-                    assert partial["ttft_ms"] > 0
-                    assert partial["usage_observed"] is False
                 print(f"PASS: {mode} tratado explicitamente sem inventar métricas.")
             with socket.socket() as unused:
                 unused.bind(("127.0.0.1", 0))
@@ -182,7 +181,7 @@ def main():
             assert "server_cleanup" in lifecycle
             with socket.socket() as probe:
                 assert probe.connect_ex(("127.0.0.1", port)) != 0, "O servidor de teste deveria estar encerrado."
-            print("PASS: CLI --launch completo, cronômetro desde a partida, GuideLLM e limpeza do servidor criado.")
+            print("PASS: CLI --launch completo, relógio desde a partida, cliente HTTP/SSE e limpeza do servidor criado.")
         finally:
             server.shutdown()
             server.server_close()

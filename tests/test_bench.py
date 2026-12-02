@@ -94,7 +94,7 @@ class UnitTests(unittest.TestCase):
                 "request_latency": 0.2, "inter_token_latency_ms": None,
                 "output_tokens": 1, "decode_tokens_s": None, "effective_tokens_s": 5,
                 "stream_content_event_count": 1, "output": f"resposta {len(calls)}",
-                "usage_observed": True, "request_sha256": f"hash-{len(calls)}",
+                "usage_observed": True, "valid": True, "request_sha256": f"hash-{len(calls)}",
                 "request_args": json.dumps({"body": {"messages": messages, "max_tokens": max_tokens}}),
                 **(metadata or {}), "history_tokens": len(messages) * 10,
             }
@@ -247,7 +247,7 @@ class UnitTests(unittest.TestCase):
                                  {"prompt_tokens": 256, "completion_tokens": 4, "total_tokens": 260})
         self.assertAlmostEqual(m["time_to_first_token_seconds"], .5)
         self.assertAlmostEqual(m["generation_time_seconds"], 2.0)
-        self.assertAlmostEqual(m["decode_tokens_per_second"], 2.0)
+        self.assertAlmostEqual(m["decode_tokens_per_second"], 1.5)
         self.assertAlmostEqual(m["end_to_end_tokens_per_second"], 4 / 3)
         # Uma janela periódica de log de 10 s não participa das fórmulas.
         m2 = bench.stream_metrics(100.0, 100.5, 102.5, 103.0,

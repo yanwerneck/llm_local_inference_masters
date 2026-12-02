@@ -6,6 +6,8 @@ O fluxo oficial é baseado no `Makefile`. O benchmark não baixa modelos, não t
 
 Documentação detalhada: [índice de documentação](docs/README.md) · [bench explicado](docs/benchmark/bench-explicado.html) · [fluxo completo do Make](docs/make/make-fluxo.md) · [metodologia](docs/benchmark/metodologia.html) · [código explicado](docs/engenharia/codigo-explicado.html) · [resultados reais do Pod de 22/09/2026](docs/benchmark/resultados-pod-20260922.md).
 
+O executor dedicado ao Problema 2 de latência do llama.cpp tem protocolo separado: [campanha P2, tuning e confirmação](docs/benchmark/protocolo-p2-llama.md). `make bench-p2-llama` não baixa nem prepara pesos; confira o GGUF e runtime localmente antes de iniciar. Para testar a integração com duração reduzida e sem tratá-la como evidência acadêmica, use `make smoke-p2-llama`.
+
 ## Preparar um pod novo
 
 Em uma imagem Ubuntu/Debian do RunPod:

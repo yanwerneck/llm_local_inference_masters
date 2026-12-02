@@ -133,6 +133,19 @@ CONVERSATION_TURNS ?= 1
 CONVERSATION_FIXTURE ?= workloads/conversations/qwen_chat_bench_v2.json
 WARMUP_CONVERSATION_FIXTURE ?= workloads/conversations/qwen_chat_warmup_v1.json
 BENCH_STARTUP_TIMEOUT ?= 1800
+P2_OUTPUT_DIR ?= results/p2-llama
+P2_SMOKE_OUTPUT_DIR ?= results/p2-smoke-validation-only
+P2_REPORT_REQUIREMENTS ?= requirements-p2-report.txt
+P2_REPORT_OUTPUT_DIR ?= $(P2_OUTPUT_DIR)/report
+P2_SMOKE_REPORT_OUTPUT_DIR ?= $(P2_SMOKE_OUTPUT_DIR)/report
+P2_PORT ?= 8080
+P2_URL ?= http://127.0.0.1:$(P2_PORT)
+P2_CONTEXT ?= 8192
+P2_MAX_TOKENS ?= 128
+P2_INITIAL_LAYERS ?= 999
+P2_TOTAL_LAYERS ?=
+P2_GPU_INDEX ?=
+P2_TELEMETRY_INTERVAL ?= 1
 # Reutiliza dependências e pesos já preparados, sem pip/downloads.
 PREPARE_OFFLINE ?= 0
 SWEEP_MAX_CONTEXT ?= 16384
@@ -156,7 +169,9 @@ QUANTIZE_SCRIPT := scripts/quantize_hf_to_gguf_q8_0.sh
 
 .PHONY: help check-tools clone-llama build-llama install-llama-python \
         download-source inspect-source quantize-q8 verify-gguf upload-hf \
-        install-benchmark download-model download-tokenizer check-runtimes check-vllm-gguf prepare-benchmark prepare-vllm prepare-llama prepare-ollama prepare-all smoke-vllm smoke-llama smoke-ollama smoke-all bench-vllm bench-llama bench-ollama bench-all bench kv-sweep kv-sweep-vllm kv-sweep-llama kv-sweep-ollama quick-sweep-vllm quick-sweep-llama quick-sweep-ollama pull-results check-profilers docs clean-info
+        install-benchmark download-model download-tokenizer check-runtimes check-vllm-gguf prepare-benchmark prepare-vllm prepare-llama prepare-ollama prepare-all smoke-vllm smoke-llama smoke-ollama smoke-all bench-vllm bench-llama bench-ollama bench-all bench bench-p2-llama smoke-p2-llama demo-p2-llama report-p2-llama check-p2-llama kv-sweep kv-sweep-vllm kv-sweep-llama kv-sweep-ollama quick-sweep-vllm quick-sweep-llama quick-sweep-ollama pull-results check-profilers docs clean-info
+
+.PHONY: prepare-p2-report report-p2-llama report-p2-smoke-llama
 
 help:
 	@printf '%s\n' \
@@ -189,6 +204,12 @@ help:
 		'  make bench-llama           mesma bateria usando llama-server' \
 		'  make bench-ollama          mesma bateria usando Ollama (modelo já criado localmente)' \
 		'  make bench-all             executa vLLM, llama.cpp e Ollama; continua e resume falhas' \
+		'  make bench-p2-llama        campanha P2: preflight, tuning e confirmação serial' \
+		'  make report-p2-llama       gera resumos e figuras após campanha P2 completa' \
+		'  make report-p2-smoke-llama gera relatório marcado como validação, não acadêmico' \
+		'  make demo-p2-llama         demonstração live A/B a partir do manifesto P2 concluído' \
+		'  make smoke-p2-llama        validação técnica reduzida; não é resultado acadêmico' \
+		'  make report-p2-llama       gera tabelas e gráficos de campanha P2 completa' \
 		'  make kv-sweep              compatibilidade: KV sweep do vLLM (já incluído em bench-vllm)' \
 		'  make docs                 regenera os HTMLs dos documentos' \
 		'  make pull-results POD_SSH=root@host  copia results via SCP (SSH TCP direto)' \
@@ -460,6 +481,53 @@ bench-llama: prepare-llama
 		--conversation-fixture "$(SWEEP_CONVERSATION_FIXTURE)" --warmup-conversation-fixture "$(WARMUP_CONVERSATION_FIXTURE)" \
 		--startup-timeout "$(BENCH_STARTUP_TIMEOUT)" \
 		--results results
+
+check-p2-llama:
+	@test -r "$(GGUF_FILE)" || { echo "GGUF ausente ou ilegível: $(GGUF_FILE). Esta campanha não baixa pesos." >&2; exit 1; }
+	@test -x "$(LLAMA_SERVER_BIN)" || { echo "llama-server ausente ou não executável: $(LLAMA_SERVER_BIN). Esta campanha não compila nem baixa runtimes." >&2; exit 1; }
+	@test -x "$(PYTHON)" || { echo "Python do benchmark ausente: $(PYTHON). Prepare o ambiente antes da campanha." >&2; exit 1; }
+	"$(PYTHON)" -c 'import httpx, psutil, p2_meter'
+	@echo '[P2 preflight] pesos, runtime e cliente locais disponíveis; nenhum download foi executado'
+
+prepare-p2-report:
+	@test -x "$(PYTHON)" || { echo "Python do benchmark ausente: $(PYTHON)" >&2; exit 1; }
+	"$(PYTHON)" -m pip install -r "$(P2_REPORT_REQUIREMENTS)"
+
+bench-p2-llama: check-p2-llama prepare-p2-report
+	@echo '[P2 llama.cpp] campanha local serial; pesos e ambiente precisam estar preparados antes do relógio'
+	backend='$(LLAMA_BACKEND_PATH)'; if test -n "$$backend"; then export GGML_BACKEND_PATH="$$backend"; export LD_LIBRARY_PATH="$$(dirname "$$backend"):$${LD_LIBRARY_PATH:-}"; fi
+	PATH="$(dir $(LLAMA_SERVER_BIN)):$${PATH}" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_ENABLE_HF_TRANSFER=0 \
+		$(PYTHON) scripts/p2_campaign.py --model-path "$(GGUF_FILE)" --server-bin "$(LLAMA_SERVER_BIN)" \
+		--host 127.0.0.1 --port "$(P2_PORT)" --url "$(P2_URL)" --context "$(P2_CONTEXT)" \
+		--initial-layers "$(P2_INITIAL_LAYERS)" $(if $(P2_TOTAL_LAYERS),--total-layers "$(P2_TOTAL_LAYERS)",) \
+		--max-tokens "$(P2_MAX_TOKENS)" --startup-timeout "$(BENCH_STARTUP_TIMEOUT)" \
+		--telemetry-interval "$(P2_TELEMETRY_INTERVAL)" $(if $(P2_GPU_INDEX),--gpu-index "$(P2_GPU_INDEX)",) \
+		$(if $(filter 0,$(REQUIRE_GPU)),--no-require-gpu,) \
+		--server-extra-json "$$($(SYSTEM_PYTHON) -c 'import json,os,shlex; print(json.dumps(shlex.split(os.environ.get("LLAMA_EXTRA_ARGS", ""))))')" \
+		--output "$(P2_OUTPUT_DIR)"
+	$(PYTHON) scripts/p2_report.py "$(P2_OUTPUT_DIR)" --output "$(P2_OUTPUT_DIR)/report"
+
+smoke-p2-llama: check-p2-llama prepare-p2-report
+	@echo '[P2 smoke] validação técnica reduzida; resultado não acadêmico e sem downloads'
+	backend='$(LLAMA_BACKEND_PATH)'; if test -n "$$backend"; then export GGML_BACKEND_PATH="$$backend"; export DYLD_LIBRARY_PATH="$$(dirname "$$backend"):$${DYLD_LIBRARY_PATH:-}"; fi
+	PATH="$(dir $(LLAMA_SERVER_BIN)):$${PATH}" $(PYTHON) scripts/p2_campaign.py \
+		--model-path "$(GGUF_FILE)" --server-bin "$(LLAMA_SERVER_BIN)" --host 127.0.0.1 \
+		--port "$(P2_PORT)" --url "$(P2_URL)" --context "$(P2_CONTEXT)" \
+		--initial-layers "$(P2_INITIAL_LAYERS)" $(if $(P2_TOTAL_LAYERS),--total-layers "$(P2_TOTAL_LAYERS)",) \
+		--startup-timeout "$(BENCH_STARTUP_TIMEOUT)" --telemetry-interval "$(P2_TELEMETRY_INTERVAL)" \
+		--no-require-gpu --smoke --server-extra-json "$$($(SYSTEM_PYTHON) -c 'import json,os,shlex; print(json.dumps(shlex.split(os.environ.get("LLAMA_EXTRA_ARGS", ""))))')" \
+		--output "$(P2_SMOKE_OUTPUT_DIR)"
+	$(PYTHON) scripts/p2_report.py "$(P2_SMOKE_OUTPUT_DIR)" --output "$(P2_SMOKE_OUTPUT_DIR)/report"
+
+demo-p2-llama:
+	@test -x "$(PYTHON)" || { echo "Python do benchmark ausente: $(PYTHON)" >&2; exit 1; }
+	"$(PYTHON)" scripts/p2_demo.py "$(P2_OUTPUT_DIR)"
+
+report-p2-llama: prepare-p2-report
+	"$(PYTHON)" scripts/p2_report.py "$(P2_OUTPUT_DIR)" --output "$(P2_REPORT_OUTPUT_DIR)"
+
+report-p2-smoke-llama: prepare-p2-report
+	"$(PYTHON)" scripts/p2_report.py "$(P2_SMOKE_OUTPUT_DIR)" --output "$(P2_SMOKE_REPORT_OUTPUT_DIR)"
 
 bench-ollama: prepare-ollama
 	@echo '[BENCH Ollama] início: short/medium/long + telemetria + KV sweep embutido'

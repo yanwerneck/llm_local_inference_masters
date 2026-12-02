@@ -38,6 +38,16 @@ Esses números são **nosso desenho**, não limites oficiais de classificação 
 
 O benchmark atual usa uma fixture replay validada no repositório, com 50 perguntas técnicas em português e histórico determinístico crescente. Cada requisição é uma conversa nova reconstruída a partir dos turnos fixos; a resposta real do runtime não altera o próximo request. O cenário longo continua representando uma carga de contexto sintética separada do eixo conversacional. O warmup usa outra fixture e não entra na medição.
 
+### Cliente P2 e contrato do GuideLLM
+
+O contrato de GuideLLM está fixado em `0.7.4`. O teste `tests/integration_guidellm_contract.py` executa o CLI real contra um servidor SSE local simulado com **dataset JSONL local contendo dois prompts P2 fixos**. Confere serialização (`synchronous`), `stream=true`, `include_usage`, argumentos/timestamps/contagens brutos e que o máximo ativo observado é um. O GuideLLM preserva o texto de cada prompt como bloco `content: [{"type":"text","text":...}]`, e mapeia `output_tokens_count` para `max_completion_tokens`; llama.cpp documenta `max_completion_tokens` como alias de `max_tokens`. O teste não usa GPU nem mede um modelo real.
+
+`p2_meter.measure_batch(url, model, requests)` usa HTTPX e processa as entradas sequencialmente, sem baixar tokenizer ou dataset. GuideLLM 0.7.4 foi exercitado contra o mesmo servidor simulado, mas não é usado para produzir lotes P2: a versão classifica EOF limpo sem `[DONE]` como successful e seu relatório omite `timings` nativos do servidor. HTTPX preserva o corpo de cada chamada e esses timings quando presentes. O payload P2 fixa `temperature=0`, `top_p=1`, `cache_prompt=false` e `timings_per_token=true`.
+
+`tests/integration_guidellm_contract.py` reproduz essa limitação de GuideLLM e demonstra que o caminho P2 HTTPX rejeita o mesmo stream truncado. As linhas contam como válidas somente quando o servidor termina com `[DONE]`, envia conteúdo e usage positivo de prompt e saída. O endpoint de cache nativo do llama.cpp não está no contrato comum OpenAI: `cache_prompt=false` registra a política solicitada, enquanto cache real não é inferido desses argumentos.
+
+O mesmo cliente está disponível como `p2_meter.measure(url, model, messages, max_tokens)` para chamadas individuais. Ele exige usage positivo de entrada e saída e marcador `[DONE]` para `valid=true`; respostas inválidas preservam tempos e saída observados, mas não promovem tokens ausentes a zero. Se o servidor devolver `timings`, o helper preserva o objeto em `server_timings`; campos documentados incluem `prompt_n`, `prompt_ms`, `prompt_per_second`, `predicted_n`, `predicted_ms` e `predicted_per_second`, com presença dependente do build/endpoint. TTFT é o envio → primeiro evento com conteúdo; decode tokens/s é `(N−1)/(último evento de conteúdo − primeiro evento de conteúdo)` quando `N>1`; efetiva é `N / latência ponta a ponta`. Se um único evento trouxer todo o conteúdo, o tempo de geração do cliente não separa tokens e decode fica indisponível. Eventos SSE podem agrupar mais de um token, então os instantes são resolução de evento no cliente, não timestamps internos de tokens na GPU.
+
 O modelo pode encerrar antes de 128 tokens. Não forçamos ignore-EOS porque não é um parâmetro portátil entre os três servidores. Registrar saída efetiva é obrigatório: uma configuração pode parecer mais rápida apenas por gerar menos texto. Textos sintéticos também podem provocar respostas curtas ou estranhas; confirme os comprimentos no piloto antes de investir na bateria inteira.
 
 ## 4. Como uma execução acontece
@@ -60,7 +70,7 @@ Existe documentação histórica separada sobre tentativas com Qwen2.5-14B em [d
 
 O critério de validade do bloco é estrito: o relatório precisa conter o número solicitado de sucessos e nenhum erro/incompleta. Se uma execução real devolver apenas 2 de 3 amostras, ela deve ser investigada e repetida; não é evidência de que a validação do runtime passou.
 
-Uma amostra faltante permanece um diagnóstico do caminho GuideLLM/servidor; não deve ser descrita como uma correção universal já comprovada. Enquanto a causa não for reproduzida e verificada, mantenha esse bloco como falho.
+Uma amostra inválida ou ausente mantém o bloco falho. O HTTPX sequencial evita o mapeamento por status do GuideLLM, mas não corrige falhas do runtime nem transforma uma execução parcial em sucesso.
 
 ### O papel de cada etapa — e a diferença entre warmup e TTFT
 
@@ -79,7 +89,7 @@ O warmup não limpa caches nem garante um estado frio. Ele pode aquecer compila�
 
 TTFT também não é o tempo total de resposta: a geração começa depois do primeiro conteúdo, enquanto a taxa efetiva divide os tokens de saída pela latência total. Portanto, uma configuração pode melhorar TTFT e piorar decode, ou melhorar tokens/s sem melhorar a latência ponta a ponta.
 
-Para a versão fixada 0.7.4, o cliente possui um dreno limitado de compatibilidade: depois de o encerramento ser sinalizado, espera até cinco segundos por uma atualização terminal genuína que tenha chegado atrasada à fila local. Ele não repete chamadas nem fabrica contagens; sem atualização real, a guarda de completude permanece falhando. Isso reduz uma condição de corrida conhecida do adaptador, mas não equivale a validar um runtime real.
+GuideLLM 0.7.4 foi mantido como teste de contrato, mas seus relatórios não são a fonte das amostras P2. A campanha usa o cliente HTTPX sequencial para validar explicitamente o fim SSE e preservar os timings nativos disponíveis.
 
 ```text
 PARTIDA DO PROCESSO  (--launch)

@@ -1,0 +1,2 @@
+# Isolated dependency for offline post-campaign charts and summaries.
+matplotlib==3.11.2

@@ -72,13 +72,15 @@ def stream_messages_request(cfg, messages, timeout, secret="", max_tokens=OUTPUT
     body = {"model": cfg["model"], "messages": messages,
             "temperature": 0, "top_p": 1, "max_tokens": max_tokens,
             "stream": True, "stream_options": {"include_usage": True}}
+    headers = {"Authorization": f"Bearer {secret}"} if secret else {}
+    client = httpx.Client(timeout=timeout, headers=headers, follow_redirects=False)
     started = time.perf_counter()
     first = last = None
     chunks = 0
     content = ""
     usage = None
-    headers = {"Authorization": f"Bearer {secret}"} if secret else {}
-    with httpx.Client(timeout=timeout, headers=headers, follow_redirects=False) as client:
+    stream_complete = False
+    with client:
         with client.stream("POST", cfg["base_url"] + "/v1/chat/completions", json=body) as response:
             response.raise_for_status()
             if "text/event-stream" not in response.headers.get("content-type", ""):
@@ -88,6 +90,7 @@ def stream_messages_request(cfg, messages, timeout, secret="", max_tokens=OUTPUT
                     continue
                 value = line[5:].strip()
                 if value == "[DONE]":
+                    stream_complete = True
                     break
                 event = json.loads(value)
                 if "error" in event:
@@ -104,11 +107,24 @@ def stream_messages_request(cfg, messages, timeout, secret="", max_tokens=OUTPUT
     ended = time.perf_counter()
     e2e = ended - started
     metrics = stream_metrics(started, first, last, ended, usage)
+    complete_tokens = metrics["completion_tokens"]
+    prompt_tokens = metrics["prompt_tokens"]
+    valid = (stream_complete and prompt_tokens is not None and prompt_tokens > 0
+             and complete_tokens is not None and complete_tokens > 0 and chunks > 0)
+    validation_error = None
+    if not stream_complete:
+        validation_error = "SSE terminou sem evento [DONE]"
+    elif prompt_tokens is None or complete_tokens is None:
+        validation_error = "usage com contagens positivas de prompt/completion ausente"
+    elif chunks == 0:
+        validation_error = "nenhum conteúdo de geração SSE observado"
     metadata = dict(metadata or {})
     if "history_tokens_estimate" in metadata:
         metadata["history_tokens"] = metrics["prompt_tokens"] if metrics["prompt_tokens"] is not None else metadata["history_tokens_estimate"]
     return {**metrics,
+            "valid": valid, "validation_error": validation_error,
             "stream_content_event_count": chunks, "output": content, "usage_observed": usage is not None,
+            "stream_complete": stream_complete,
             "request_sha256": request_sha256(body),
             "request_args": json.dumps({"body": body}, ensure_ascii=False), **metadata}
 
@@ -127,7 +143,9 @@ def stream_metrics(request_start_time, first_token_time, last_token_time, reques
     e2e = request_end_time - request_start_time
     generation = (last_token_time - first_token_time) if first_token_time is not None and last_token_time is not None and completion is not None and completion > 1 else None
     inter = generation / (completion - 1) if generation is not None else None
-    decode = completion / generation if completion is not None and generation and generation > 0 else None
+    # generation spans N-1 intervals (first content through last content).
+    decode = ((completion - 1) / generation
+              if completion is not None and completion > 1 and generation and generation > 0 else None)
     effective = completion / e2e if completion is not None and e2e > 0 else None
     return {"request_start_time": request_start_time, "first_token_time": first_token_time,
             "request_end_time": request_end_time, "time_to_first_token_seconds": ttft,
@@ -148,8 +166,12 @@ def run_stream_batch(cfg, tokenizer, scenario, count, timeout, secret="", warmup
         try:
             row = stream_request(cfg, prompt, timeout, secret)
             row.update({"mode": "independent", "request_id": f"{scenario}-independent-{index+1}"})
-            row["status"] = "successful"
-            successful.append(row)
+            if row.get("valid"):
+                row["status"] = "successful"
+                successful.append(row)
+            else:
+                row.update({"status": "errored", "error": row.get("validation_error")})
+                errored.append(row)
         except Exception as exc:
             errored.append({"status": "errored", "mode": "independent",
                             "request_id": f"{scenario}-independent-{index+1}", "error": str(exc)})
@@ -237,9 +259,14 @@ def run_conversational_batch(cfg, tokenizer, scenario, conversations, turns, tim
                         "request_id": f"{scenario}-c{conversation_index}-t{turn_index}"}
             try:
                 row = stream_messages_request(cfg, messages, timeout, secret, metadata=metadata)
-                row["status"] = "successful"
-                successful.append(row)
-                assistant_outputs.append(row.get("output") or "")
+                if row.get("valid"):
+                    row["status"] = "successful"
+                    successful.append(row)
+                    assistant_outputs.append(row.get("output") or "")
+                else:
+                    errored.append({**row, "status": "errored", **metadata,
+                                    "error": row.get("validation_error")})
+                    break
             except Exception as exc:
                 errored.append({"status": "errored", **metadata, "history_tokens": estimate, "error": str(exc)})
                 break
