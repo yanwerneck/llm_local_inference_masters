@@ -110,6 +110,16 @@ class P2MeterContractTests(unittest.TestCase):
         self.assertTrue(row["stream_complete"])
         self.assertEqual(row["server_timings"]["predicted_per_second"], 400.0)
 
+    def test_portable_mode_omits_llama_cpp_only_extensions(self):
+        row = measure(self.url, "mock-qwen", [{"role": "user", "content": "x"}], 8,
+                      llama_cpp_extensions=False)
+        self.assertTrue(row["valid"], row)
+        body = _ServerState.bodies[0]
+        self.assertNotIn("cache_prompt", body)
+        self.assertNotIn("timings_per_token", body)
+        self.assertEqual(body["temperature"], 0)
+        self.assertEqual(body["top_p"], 1)
+
     def test_usage_absence_is_missing_not_zero(self):
         _ServerState.send_usage = False
         row = measure(self.url, "mock-qwen", [{"role": "user", "content": "x"}], 8)

@@ -48,7 +48,8 @@ def measure_batch(url, model, requests, *, timeout=300, api_key=""):
     return rows
 
 
-def measure(url, model, messages, max_tokens, *, timeout=300, api_key="", request_id=None):
+def measure(url, model, messages, max_tokens, *, timeout=300, api_key="", request_id=None,
+            llama_cpp_extensions=True):
     """Mede uma chamada `POST /v1/chat/completions`; sempre retorna JSON-serializável.
 
     Ausência de usage não é convertida em zero: retorna `valid=False`, mantendo os
@@ -65,9 +66,10 @@ def measure(url, model, messages, max_tokens, *, timeout=300, api_key="", reques
         raise ValueError("max_tokens precisa ser inteiro positivo")
 
     body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1,
-            "max_tokens": max_tokens, "stream": True, "cache_prompt": False,
-            "timings_per_token": True,
+            "max_tokens": max_tokens, "stream": True,
             "stream_options": {"include_usage": True}}
+    if llama_cpp_extensions:
+        body.update(cache_prompt=False, timings_per_token=True)
     fingerprint = hashlib.sha256(json.dumps(
         {"messages": messages, "max_tokens": max_tokens},
         sort_keys=True, ensure_ascii=False, separators=(",", ":")

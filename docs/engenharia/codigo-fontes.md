@@ -1715,13 +1715,13 @@ SHA-256: `44ca9b6f443b04d7021323eb8584a6d29721d50c32b5f39bc549f371be70a5a7`.
 
 ## p2_meter.py
 
-SHA-256: `997246d46daf3f0f3b5cbffd904fb19d5df8b1824a9c0a7413203d6b9606692b`.
+SHA-256: `e0fbcd8d2848373d759485ae4c672b61607f6dcd4f28694d33fa640c6f77ec54`.
 
 | Função/classe | Linhas |
 |---|---|
 | `_none_or_number` | 18–19 |
 | `measure_batch` | 22–48 |
-| `measure` | 51–167 |
+| `measure` | 51–169 |
 
 ```text
 0001 | """Cliente SSE de uma requisição para o experimento P2.
@@ -1774,123 +1774,125 @@ SHA-256: `997246d46daf3f0f3b5cbffd904fb19d5df8b1824a9c0a7413203d6b9606692b`.
 0048 |     return rows
 0049 |
 0050 |
-0051 | def measure(url, model, messages, max_tokens, *, timeout=300, api_key="", request_id=None):
-0052 |     """Mede uma chamada `POST /v1/chat/completions`; sempre retorna JSON-serializável.
-0053 |
-0054 |     Ausência de usage não é convertida em zero: retorna `valid=False`, mantendo os
-0055 |     tempos e a saída observados para diagnóstico. Erros HTTP/SSE também são dados.
-0056 |     """
-0057 |     import httpx
-0058 |
-0059 |     parsed = urlsplit(url)
-0060 |     if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
-0061 |         raise ValueError("url deve ser HTTP(S) sem credenciais embutidas")
-0062 |     if not isinstance(messages, list) or not messages:
-0063 |         raise ValueError("messages precisa ser uma lista não vazia")
-0064 |     if type(max_tokens) is not int or max_tokens <= 0:
-0065 |         raise ValueError("max_tokens precisa ser inteiro positivo")
-0066 |
-0067 |     body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1,
-0068 |             "max_tokens": max_tokens, "stream": True, "cache_prompt": False,
-0069 |             "timings_per_token": True,
+0051 | def measure(url, model, messages, max_tokens, *, timeout=300, api_key="", request_id=None,
+0052 |             llama_cpp_extensions=True):
+0053 |     """Mede uma chamada `POST /v1/chat/completions`; sempre retorna JSON-serializável.
+0054 |
+0055 |     Ausência de usage não é convertida em zero: retorna `valid=False`, mantendo os
+0056 |     tempos e a saída observados para diagnóstico. Erros HTTP/SSE também são dados.
+0057 |     """
+0058 |     import httpx
+0059 |
+0060 |     parsed = urlsplit(url)
+0061 |     if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
+0062 |         raise ValueError("url deve ser HTTP(S) sem credenciais embutidas")
+0063 |     if not isinstance(messages, list) or not messages:
+0064 |         raise ValueError("messages precisa ser uma lista não vazia")
+0065 |     if type(max_tokens) is not int or max_tokens <= 0:
+0066 |         raise ValueError("max_tokens precisa ser inteiro positivo")
+0067 |
+0068 |     body = {"model": model, "messages": messages, "temperature": 0, "top_p": 1,
+0069 |             "max_tokens": max_tokens, "stream": True,
 0070 |             "stream_options": {"include_usage": True}}
-0071 |     fingerprint = hashlib.sha256(json.dumps(
-0072 |         {"messages": messages, "max_tokens": max_tokens},
-0073 |         sort_keys=True, ensure_ascii=False, separators=(",", ":")
-0074 |     ).encode()).hexdigest()
-0075 |     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-0076 |     started = None
-0077 |     first = last = None
-0078 |     output = []
-0079 |     usage = None
-0080 |     server_timings = None
-0081 |     event_count = 0
-0082 |     stream_complete = False
-0083 |     try:
-0084 |         client = httpx.Client(timeout=timeout, headers=headers, follow_redirects=False)
-0085 |         with client:
-0086 |             started = time.perf_counter()
-0087 |             with client.stream("POST", url.rstrip("/") + "/v1/chat/completions", json=body) as response:
-0088 |                 response.raise_for_status()
-0089 |                 if "text/event-stream" not in response.headers.get("content-type", ""):
-0090 |                     raise ValueError("API não respondeu com text/event-stream")
-0091 |                 for line in response.iter_lines():
-0092 |                     if not line.startswith("data:"):
-0093 |                         continue
-0094 |                     data = line[5:].strip()
-0095 |                     if data == "[DONE]":
-0096 |                         stream_complete = True
-0097 |                         ended = time.perf_counter()
-0098 |                         break
-0099 |                     event = json.loads(data)
-0100 |                     if event.get("error"):
-0101 |                         raise ValueError(f"Erro SSE: {event['error']}")
-0102 |                     if isinstance(event.get("usage"), dict):
-0103 |                         usage = event["usage"]
-0104 |                     if isinstance(event.get("timings"), dict):
-0105 |                         server_timings = event["timings"]
-0106 |                     for choice in event.get("choices", []):
-0107 |                         if isinstance(choice.get("timings"), dict):
-0108 |                             server_timings = choice["timings"]
-0109 |                     content = "".join(
-0110 |                         choice.get("delta", {}).get("content") or ""
-0111 |                         for choice in event.get("choices", [])
-0112 |                     )
-0113 |                     if content:
-0114 |                         stamp = time.perf_counter()
-0115 |                         first = stamp if first is None else first
-0116 |                         last = stamp
-0117 |                         event_count += 1
-0118 |                         output.append(content)
-0119 |         if not stream_complete:
-0120 |             raise ValueError("SSE terminou sem evento [DONE]")
-0121 |         p = usage.get("prompt_tokens") if usage else None
-0122 |         n = usage.get("completion_tokens") if usage else None
-0123 |         total = usage.get("total_tokens") if usage else None
-0124 |         p = p if type(p) is int and p > 0 else None
-0125 |         n = n if type(n) is int and n > 0 else None
-0126 |         total = total if type(total) is int and total > 0 else None
-0127 |         ttft = first - started if first is not None else None
-0128 |         e2e = ended - started
-0129 |         generation_delta = last - first if first is not None and last is not None and n is not None and n > 1 else None
-0130 |         generation = generation_delta if generation_delta is not None and generation_delta > 0 else None
-0131 |         itl = generation / (n - 1) if generation is not None else None
-0132 |         decode = (n - 1) / generation if generation and generation > 0 else None
-0133 |         effective = n / e2e if n is not None and e2e > 0 else None
-0134 |         valid = (usage is not None and p is not None and n is not None
-0135 |                  and event_count > 0 and stream_complete)
-0136 |         return {
-0137 |             "request_id": request_id, "valid": valid,
-0138 |             "error": None if valid else ("usage/contagens ausentes ou nenhum conteúdo SSE observado"),
-0139 |             "request_sha256": fingerprint, "messages": messages,
-0140 |             "prompt_tokens": p, "completion_tokens": n, "total_tokens": total,
-0141 |             "ttft_s": _none_or_number(ttft), "generation_s": _none_or_number(generation),
-0142 |             "e2e_s": _none_or_number(e2e), "itl_s": _none_or_number(itl),
-0143 |             "decode_tokens_s": _none_or_number(decode),
-0144 |             "effective_tokens_s": _none_or_number(effective),
-0145 |             "request_start_time": started, "first_token_time": first,
-0146 |             "last_token_time": last, "request_end_time": ended,
-0147 |             "content_event_count": event_count, "usage_observed": usage is not None,
-0148 |             "stream_complete": stream_complete, "server_timings": server_timings,
-0149 |             "timings_note": "Se a resposta vier em um único fragmento, tempos do cliente não separam tokens; horários nativos ficam preservados em server_timings.",
-0150 |             "output": "".join(output),
-0151 |         }
-0152 |     except Exception as exc:
-0153 |         ended = time.perf_counter()
-0154 |         started = started if started is not None else ended
-0155 |         return {
-0156 |             "request_id": request_id, "valid": False, "error": str(exc),
-0157 |             "request_sha256": fingerprint, "messages": messages,
-0158 |             "prompt_tokens": None, "completion_tokens": None, "total_tokens": None,
-0159 |             "ttft_s": first - started if first is not None else None,
-0160 |             "generation_s": None, "e2e_s": ended - started, "itl_s": None,
-0161 |             "decode_tokens_s": None, "effective_tokens_s": None,
-0162 |             "request_start_time": started, "first_token_time": first,
-0163 |             "last_token_time": last, "request_end_time": ended,
-0164 |             "content_event_count": event_count, "usage_observed": usage is not None,
-0165 |             "stream_complete": stream_complete, "server_timings": server_timings,
-0166 |             "output": "".join(output),
-0167 |         }
+0071 |     if llama_cpp_extensions:
+0072 |         body.update(cache_prompt=False, timings_per_token=True)
+0073 |     fingerprint = hashlib.sha256(json.dumps(
+0074 |         {"messages": messages, "max_tokens": max_tokens},
+0075 |         sort_keys=True, ensure_ascii=False, separators=(",", ":")
+0076 |     ).encode()).hexdigest()
+0077 |     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+0078 |     started = None
+0079 |     first = last = None
+0080 |     output = []
+0081 |     usage = None
+0082 |     server_timings = None
+0083 |     event_count = 0
+0084 |     stream_complete = False
+0085 |     try:
+0086 |         client = httpx.Client(timeout=timeout, headers=headers, follow_redirects=False)
+0087 |         with client:
+0088 |             started = time.perf_counter()
+0089 |             with client.stream("POST", url.rstrip("/") + "/v1/chat/completions", json=body) as response:
+0090 |                 response.raise_for_status()
+0091 |                 if "text/event-stream" not in response.headers.get("content-type", ""):
+0092 |                     raise ValueError("API não respondeu com text/event-stream")
+0093 |                 for line in response.iter_lines():
+0094 |                     if not line.startswith("data:"):
+0095 |                         continue
+0096 |                     data = line[5:].strip()
+0097 |                     if data == "[DONE]":
+0098 |                         stream_complete = True
+0099 |                         ended = time.perf_counter()
+0100 |                         break
+0101 |                     event = json.loads(data)
+0102 |                     if event.get("error"):
+0103 |                         raise ValueError(f"Erro SSE: {event['error']}")
+0104 |                     if isinstance(event.get("usage"), dict):
+0105 |                         usage = event["usage"]
+0106 |                     if isinstance(event.get("timings"), dict):
+0107 |                         server_timings = event["timings"]
+0108 |                     for choice in event.get("choices", []):
+0109 |                         if isinstance(choice.get("timings"), dict):
+0110 |                             server_timings = choice["timings"]
+0111 |                     content = "".join(
+0112 |                         choice.get("delta", {}).get("content") or ""
+0113 |                         for choice in event.get("choices", [])
+0114 |                     )
+0115 |                     if content:
+0116 |                         stamp = time.perf_counter()
+0117 |                         first = stamp if first is None else first
+0118 |                         last = stamp
+0119 |                         event_count += 1
+0120 |                         output.append(content)
+0121 |         if not stream_complete:
+0122 |             raise ValueError("SSE terminou sem evento [DONE]")
+0123 |         p = usage.get("prompt_tokens") if usage else None
+0124 |         n = usage.get("completion_tokens") if usage else None
+0125 |         total = usage.get("total_tokens") if usage else None
+0126 |         p = p if type(p) is int and p > 0 else None
+0127 |         n = n if type(n) is int and n > 0 else None
+0128 |         total = total if type(total) is int and total > 0 else None
+0129 |         ttft = first - started if first is not None else None
+0130 |         e2e = ended - started
+0131 |         generation_delta = last - first if first is not None and last is not None and n is not None and n > 1 else None
+0132 |         generation = generation_delta if generation_delta is not None and generation_delta > 0 else None
+0133 |         itl = generation / (n - 1) if generation is not None else None
+0134 |         decode = (n - 1) / generation if generation and generation > 0 else None
+0135 |         effective = n / e2e if n is not None and e2e > 0 else None
+0136 |         valid = (usage is not None and p is not None and n is not None
+0137 |                  and event_count > 0 and stream_complete)
+0138 |         return {
+0139 |             "request_id": request_id, "valid": valid,
+0140 |             "error": None if valid else ("usage/contagens ausentes ou nenhum conteúdo SSE observado"),
+0141 |             "request_sha256": fingerprint, "messages": messages,
+0142 |             "prompt_tokens": p, "completion_tokens": n, "total_tokens": total,
+0143 |             "ttft_s": _none_or_number(ttft), "generation_s": _none_or_number(generation),
+0144 |             "e2e_s": _none_or_number(e2e), "itl_s": _none_or_number(itl),
+0145 |             "decode_tokens_s": _none_or_number(decode),
+0146 |             "effective_tokens_s": _none_or_number(effective),
+0147 |             "request_start_time": started, "first_token_time": first,
+0148 |             "last_token_time": last, "request_end_time": ended,
+0149 |             "content_event_count": event_count, "usage_observed": usage is not None,
+0150 |             "stream_complete": stream_complete, "server_timings": server_timings,
+0151 |             "timings_note": "Se a resposta vier em um único fragmento, tempos do cliente não separam tokens; horários nativos ficam preservados em server_timings.",
+0152 |             "output": "".join(output),
+0153 |         }
+0154 |     except Exception as exc:
+0155 |         ended = time.perf_counter()
+0156 |         started = started if started is not None else ended
+0157 |         return {
+0158 |             "request_id": request_id, "valid": False, "error": str(exc),
+0159 |             "request_sha256": fingerprint, "messages": messages,
+0160 |             "prompt_tokens": None, "completion_tokens": None, "total_tokens": None,
+0161 |             "ttft_s": first - started if first is not None else None,
+0162 |             "generation_s": None, "e2e_s": ended - started, "itl_s": None,
+0163 |             "decode_tokens_s": None, "effective_tokens_s": None,
+0164 |             "request_start_time": started, "first_token_time": first,
+0165 |             "last_token_time": last, "request_end_time": ended,
+0166 |             "content_event_count": event_count, "usage_observed": usage is not None,
+0167 |             "stream_complete": stream_complete, "server_timings": server_timings,
+0168 |             "output": "".join(output),
+0169 |         }
 ```
 
 ## scripts/p2_campaign.py
@@ -3846,4 +3848,835 @@ SHA-256: `55fbf06f565cf3ed6e9113af4749f312ccf8a81efdcb35452fdd35524b039286`.
 0086 |
 0087 | if __name__ == "__main__":
 0088 |     raise SystemExit(main())
+```
+
+## scripts/p2_default_compare.py
+
+SHA-256: `b35ebf99df410b9fe2fa8dd8da5e08ff47ad40e7f4d69213b54b7316e07fd95b`.
+
+| Função/classe | Linhas |
+|---|---|
+| `_sha256` | 48–53 |
+| `_read_json` | 56–57 |
+| `_read_jsonl` | 60–69 |
+| `load_fixture` | 72–153 |
+| `_flag_values` | 156–165 |
+| `validate_runtime_config` | 168–245 |
+| `balanced_schedule` | 248–254 |
+| `_append_jsonl` | 257–260 |
+| `_http_ready` | 263–278 |
+| `_check_ollama_model` | 281–290 |
+| `_start_runtime` | 293–315 |
+| `_assert_port_free` | 318–330 |
+| `_cpu_quota_cores` | 333–345 |
+| `host_snapshot` | 348–359 |
+| `runtime_versions` | 362–374 |
+| `_stop_runtime` | 377–391 |
+| `_stats` | 394–399 |
+| `make_summary` | 402–478 |
+| `completion_state` | 481–509 |
+| `run_comparison` | 512–749 |
+| `_write_summary` | 752–763 |
+| `parse_args` | 766–781 |
+| `main` | 784–794 |
+
+```text
+0001 | #!/usr/bin/env python3
+0002 | """Compare runtime defaults serially on the same private P2 prompt fixture."""
+0003 | from __future__ import annotations
+0004 |
+0005 | import argparse
+0006 | import hashlib
+0007 | import json
+0008 | import math
+0009 | import os
+0010 | from pathlib import Path
+0011 | import platform
+0012 | import random
+0013 | import signal
+0014 | import socket
+0015 | import statistics
+0016 | import subprocess
+0017 | import sys
+0018 | import time
+0019 | from urllib.error import HTTPError, URLError
+0020 | from urllib.parse import urljoin, urlsplit
+0021 | from urllib.request import Request, urlopen
+0022 |
+0023 | ROOT = Path(__file__).resolve().parents[1]
+0024 | sys.path.insert(0, str(ROOT))
+0025 | sys.path.insert(0, str(ROOT / "scripts"))
+0026 | from p2_meter import measure
+0027 | from p2_telemetry import Telemetry
+0028 |
+0029 | RUNTIMES = ("llama_cpp", "ollama", "vllm")
+0030 | CONTEXTS = (128, 1024, 4096)
+0031 | LLAMA_TUNING_FLAGS = {
+0032 |     "--parallel", "-np", "--n-gpu-layers", "-ngl",
+0033 |     "-t", "--threads", "-tb", "--threads-batch", "-b", "--batch-size",
+0034 |     "-ub", "--ubatch-size", "--flash-attn", "--cache-type-k", "--cache-type-v",
+0035 |     "--device", "--tensor-split", "--override-tensor", "--cache-reuse",
+0036 | }
+0037 | OLLAMA_TUNING_ENV = {
+0038 |     "OLLAMA_NUM_PARALLEL", "OLLAMA_MAX_LOADED_MODELS", "OLLAMA_FLASH_ATTENTION",
+0039 |     "OLLAMA_KV_CACHE_TYPE", "OLLAMA_GPU_OVERHEAD",
+0040 | }
+0041 | VLLM_TUNING_FLAGS = {
+0042 |     "--tensor-parallel-size", "--pipeline-parallel-size",
+0043 |     "--gpu-memory-utilization", "--max-num-seqs", "--max-num-batched-tokens",
+0044 |     "--dtype", "--kv-cache-dtype", "--enforce-eager",
+0045 | }
+0046 |
+0047 |
+0048 | def _sha256(path: Path) -> str:
+0049 |     digest = hashlib.sha256()
+0050 |     with path.open("rb") as stream:
+0051 |         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+0052 |             digest.update(chunk)
+0053 |     return digest.hexdigest()
+0054 |
+0055 |
+0056 | def _read_json(path):
+0057 |     return json.loads(Path(path).read_text(encoding="utf-8"))
+0058 |
+0059 |
+0060 | def _read_jsonl(path):
+0061 |     rows = []
+0062 |     for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+0063 |         if not line.strip():
+0064 |             continue
+0065 |         row = json.loads(line)
+0066 |         if not isinstance(row, dict):
+0067 |             raise ValueError(f"{path}:{number}: esperava objeto JSON")
+0068 |         rows.append(row)
+0069 |     return rows
+0070 |
+0071 |
+0072 | def load_fixture(campaign_dir, block_count):
+0073 |     campaign_dir = Path(campaign_dir).resolve()
+0074 |     manifest_path = campaign_dir / "manifest.json"
+0075 |     prompts_path = campaign_dir / "prompts.json"
+0076 |     if not manifest_path.is_file() or not prompts_path.is_file():
+0077 |         raise ValueError("campanha P2 deve conter manifest.json e prompts.json privados")
+0078 |     manifest, prompts = _read_json(manifest_path), _read_json(prompts_path)
+0079 |     if manifest.get("campaign") != "p2-llama-local" or manifest.get("complete") is not True:
+0080 |         raise ValueError("a fonte precisa ser uma campanha P2 llama completa")
+0081 |     protocol = manifest.get("protocol", {})
+0082 |     if manifest.get("campaign_type") != "formal-p2" or protocol.get("academic_result") is not True:
+0083 |         raise ValueError("smoke/reduzido não pode ser fonte de comparação formal")
+0084 |     if protocol.get("one_request_at_a_time") is not True:
+0085 |         raise ValueError("manifesto P2 fonte não declara execução serial")
+0086 |     contexts = tuple(protocol.get("prompt_content_token_counts", ()))
+0087 |     if contexts != CONTEXTS:
+0088 |         raise ValueError(f"contextos no manifesto devem ser {CONTEXTS}, encontrados {contexts}")
+0089 |     total_blocks = protocol.get("confirmation_blocks")
+0090 |     if type(total_blocks) is not int or block_count < 3 or block_count > total_blocks:
+0091 |         raise ValueError("blocos precisa ser >=3 e não pode exceder confirmação do manifesto")
+0092 |     confirmation = prompts.get("confirmation")
+0093 |     declared_hashes = manifest.get("confirmation_prompt_hashes")
+0094 |     if not isinstance(confirmation, list) or len(confirmation) != total_blocks:
+0095 |         raise ValueError("prompts.json não corresponde ao número de blocos do manifesto")
+0096 |     if not isinstance(declared_hashes, list) or len(declared_hashes) != total_blocks:
+0097 |         raise ValueError("manifesto não contém hashes para cada bloco de confirmação")
+0098 |     for index, block in enumerate(confirmation):
+0099 |         if not isinstance(block, dict):
+0100 |             raise ValueError(f"bloco de prompt {index + 1} inválido")
+0101 |         for context in CONTEXTS:
+0102 |             prompt = block.get(str(context))
+0103 |             expected = declared_hashes[index].get(str(context))
+0104 |             actual = hashlib.sha256(prompt.encode()).hexdigest() if isinstance(prompt, str) else None
+0105 |             if not actual or actual != expected:
+0106 |                 raise ValueError(f"prompt/hash divergente no bloco {index + 1}, contexto {context}")
+0107 |     source_rows = _read_jsonl(campaign_dir / "confirmation.jsonl")
+0108 |     expected_source_rows = total_blocks * len(CONTEXTS) * 2
+0109 |     if len(source_rows) != expected_source_rows:
+0110 |         raise ValueError(f"confirmation.jsonl precisa ter {expected_source_rows} tentativas válidas")
+0111 |     source_prompt_tokens, source_completion_tokens = {}, {}
+0112 |     seen_source = set()
+0113 |     expected_source_ids = {
+0114 |         (f"confirm-{block:02d}-{context}", block, context, condition)
+0115 |         for block in range(1, total_blocks + 1) for context in CONTEXTS
+0116 |         for condition in ("A", "B")
+0117 |     }
+0118 |     for row in source_rows:
+0119 |         key = (row.get("pair_id"), row.get("block"), row.get("context_bucket"), row.get("condition"))
+0120 |         if key not in expected_source_ids or key in seen_source or row.get("valid") is not True:
+0121 |             raise ValueError(f"confirmation.jsonl inválido/duplicado: {key}")
+0122 |         seen_source.add(key)
+0123 |         pair, block_number, context, _condition = key
+0124 |         expected_hash = hashlib.sha256(confirmation[block_number - 1][str(context)].encode()).hexdigest()
+0125 |         prompt_tokens, completion_tokens = row.get("prompt_tokens"), row.get("completion_tokens")
+0126 |         if row.get("prompt_sha256") != expected_hash or type(prompt_tokens) is not int or prompt_tokens <= 0:
+0127 |             raise ValueError(f"usage/hash de prompt fonte inválido: {pair}")
+0128 |         source_key = f"{block_number}-{context}"
+0129 |         if source_key in source_prompt_tokens and source_prompt_tokens[source_key] != prompt_tokens:
+0130 |             raise ValueError(f"contagens prompt A/B de P2 divergem: {source_key}")
+0131 |         source_prompt_tokens[source_key] = prompt_tokens
+0132 |         if type(completion_tokens) is int and completion_tokens > 0:
+0133 |             previous = source_completion_tokens.get(source_key, completion_tokens)
+0134 |             source_completion_tokens[source_key] = previous if previous == completion_tokens else None
+0135 |     if seen_source != expected_source_ids:
+0136 |         raise ValueError("confirmation.jsonl não cobre A/B por bloco/contexto")
+0137 |     warmup = prompts.get("tuning", {}).get("128")
+0138 |     warmup_prompt = prompts.get("tuning", {}).get("1024")
+0139 |     expected_tuning_hashes = manifest.get("prompt_hashes", {})
+0140 |     if (not isinstance(warmup, str) or not warmup
+0141 |             or hashlib.sha256(warmup.encode()).hexdigest() != expected_tuning_hashes.get("128")):
+0142 |         raise ValueError("prompts.json tuning.128 não confere com hash do manifesto")
+0143 |     if (not isinstance(warmup_prompt, str) or not warmup_prompt
+0144 |             or hashlib.sha256(warmup_prompt.encode()).hexdigest() != expected_tuning_hashes.get("1024")):
+0145 |         raise ValueError("prompts.json tuning.1024 não confere com hash do manifesto")
+0146 |     max_tokens = protocol.get("max_new_tokens")
+0147 |     if type(max_tokens) is not int or max_tokens <= 0:
+0148 |         raise ValueError("manifesto precisa declarar max_new_tokens positivo")
+0149 |     source_model_sha256 = manifest.get("preflight", {}).get("model_sha256")
+0150 |     if not isinstance(source_model_sha256, str) or len(source_model_sha256) != 64:
+0151 |         raise ValueError("P2 manifest precisa declarar SHA-256 do artefato local")
+0152 |     return (campaign_dir, manifest, prompts, block_count, max_tokens,
+0153 |             source_model_sha256, source_prompt_tokens, source_completion_tokens)
+0154 |
+0155 |
+0156 | def _flag_values(argv, names):
+0157 |     found = []
+0158 |     for index, arg in enumerate(argv):
+0159 |         if arg in names and index + 1 < len(argv):
+0160 |             found.append(argv[index + 1])
+0161 |         else:
+0162 |             for name in names:
+0163 |                 if arg.startswith(name + "="):
+0164 |                     found.append(arg.split("=", 1)[1])
+0165 |     return found
+0166 |
+0167 |
+0168 | def validate_runtime_config(config, source_model_sha256, mode="defaults"):
+0169 |     if not isinstance(config, dict) or not isinstance(config.get("runtimes"), dict):
+0170 |         raise ValueError("config runtimes precisa ser objeto JSON keyed by runtime")
+0171 |     if set(config["runtimes"]) != set(RUNTIMES):
+0172 |         raise ValueError(f"runtimes exigidos: {', '.join(RUNTIMES)}")
+0173 |     if mode not in {"defaults", "common-context-8192"}:
+0174 |         raise ValueError(f"modo de comparação inválido: {mode}")
+0175 |     checked_paths = {}
+0176 |     for runtime in RUNTIMES:
+0177 |         item = config["runtimes"][runtime]
+0178 |         if not isinstance(item, dict):
+0179 |             raise ValueError(f"config de {runtime} inválida")
+0180 |         url = item.get("url")
+0181 |         parsed = urlsplit(url or "")
+0182 |         if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
+0183 |             raise ValueError(f"URL inválida para {runtime}")
+0184 |         if parsed.path not in {"", "/"}:
+0185 |             raise ValueError(f"url deve ser base do servidor, sem path de API: {runtime}")
+0186 |         if not isinstance(item.get("model"), str) or not item["model"]:
+0187 |             raise ValueError(f"model obrigatório para {runtime}")
+0188 |         command = item.get("launch")
+0189 |         if not isinstance(command, list) or not command or not all(isinstance(arg, str) for arg in command):
+0190 |             raise ValueError(f"launch deve ser argv não vazio (sem shell) para {runtime}")
+0191 |         env = item.get("env", {})
+0192 |         if not isinstance(env, dict) or not all(isinstance(key, str) and isinstance(value, str)
+0193 |                                                 for key, value in env.items()):
+0194 |             raise ValueError(f"env deve mapear strings para strings para {runtime}")
+0195 |         api_key_env = item.get("api_key_env")
+0196 |         if api_key_env is not None and (not isinstance(api_key_env, str) or not api_key_env):
+0197 |             raise ValueError(f"api_key_env deve nomear variável de ambiente para {runtime}")
+0198 |         if runtime == "llama_cpp":
+0199 |             flags = {arg.split("=", 1)[0] for arg in command}
+0200 |             forbidden = sorted(flags & LLAMA_TUNING_FLAGS)
+0201 |             context_values = _flag_values(command, {"--ctx-size", "-c"})
+0202 |             if mode == "defaults" and flags & {"--ctx-size", "-c"}:
+0203 |                 forbidden.extend(["--ctx-size=" + value for value in context_values] or ["--ctx-size"])
+0204 |             elif mode == "common-context-8192" and context_values != ["8192"]:
+0205 |                 raise ValueError("common-context-8192 exige llama_cpp --ctx-size 8192")
+0206 |             if forbidden:
+0207 |                 raise ValueError(f"llama_cpp launch altera tuning fora de DEFAULT: {forbidden}")
+0208 |         if runtime == "ollama":
+0209 |             env = item.get("env", {})
+0210 |             forbidden = sorted(set(env) & OLLAMA_TUNING_ENV)
+0211 |             context = env.get("OLLAMA_CONTEXT_LENGTH")
+0212 |             if mode == "defaults" and context is not None:
+0213 |                 forbidden.append("OLLAMA_CONTEXT_LENGTH")
+0214 |             elif mode == "common-context-8192" and context != "8192":
+0215 |                 raise ValueError("common-context-8192 exige OLLAMA_CONTEXT_LENGTH=8192")
+0216 |             if forbidden:
+0217 |                 raise ValueError(f"ollama env altera tuning fora de DEFAULT: {forbidden}")
+0218 |         if runtime == "vllm":
+0219 |             flags = {arg.split("=", 1)[0] for arg in command}
+0220 |             forbidden = sorted(flags & VLLM_TUNING_FLAGS)
+0221 |             context_values = _flag_values(command, {"--max-model-len"})
+0222 |             if mode == "defaults" and "--max-model-len" in flags:
+0223 |                 forbidden.extend(["--max-model-len=" + value for value in context_values]
+0224 |                                   or ["--max-model-len"])
+0225 |             elif mode == "common-context-8192" and context_values != ["8192"]:
+0226 |                 raise ValueError("common-context-8192 exige vllm --max-model-len 8192")
+0227 |             if forbidden:
+0228 |                 raise ValueError(f"vllm launch altera tuning fora de DEFAULT: {forbidden}")
+0229 |         if not isinstance(item.get("artifact_id"), str) or not item["artifact_id"]:
+0230 |             raise ValueError(f"artifact_id é obrigatório para documentar pesos de {runtime}")
+0231 |         source_path = item.get("source_model_path")
+0232 |         if not isinstance(source_path, str) or not Path(source_path).is_file():
+0233 |             raise ValueError(f"source_model_path local e existente é obrigatório para {runtime}")
+0234 |         if source_path not in checked_paths:
+0235 |             checked_paths[source_path] = _sha256(Path(source_path))
+0236 |         if checked_paths[source_path] != source_model_sha256:
+0237 |             raise ValueError(f"GGUF de {runtime} não corresponde ao SHA-256 da campanha P2")
+0238 |         if item.get("source_model_sha256") != source_model_sha256:
+0239 |             raise ValueError(f"source_model_sha256 de {runtime} difere do manifesto P2")
+0240 |         if item.get("weights_prepared") is not True:
+0241 |             raise ValueError(f"weights_prepared=true é obrigatório para impedir downloads em {runtime}")
+0242 |         if runtime == "ollama" and (not isinstance(item.get("local_model_tag"), str)
+0243 |                                      or not item["local_model_tag"]):
+0244 |             raise ValueError("ollama precisa de local_model_tag para conferir modelo já importado")
+0245 |     return config["runtimes"]
+0246 |
+0247 |
+0248 | def balanced_schedule(blocks, seed=42):
+0249 |     """Cyclic Latin order: each runtime occupies every position per 3 blocks."""
+0250 |     if type(blocks) is not int or blocks < 3:
+0251 |         raise ValueError("são necessários pelo menos três blocos")
+0252 |     base = list(RUNTIMES)
+0253 |     random.Random(seed).shuffle(base)
+0254 |     return [base[index % 3:] + base[:index % 3] for index in range(blocks)]
+0255 |
+0256 |
+0257 | def _append_jsonl(path, row):
+0258 |     with Path(path).open("a", encoding="utf-8") as stream:
+0259 |         stream.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+0260 |         stream.flush()
+0261 |
+0262 |
+0263 | def _http_ready(url, health_path, process, timeout, runtime_item=None):
+0264 |     target = urljoin(url.rstrip("/") + "/", health_path.lstrip("/"))
+0265 |     deadline = time.monotonic() + timeout
+0266 |     while time.monotonic() < deadline:
+0267 |         if process.poll() is not None:
+0268 |             raise RuntimeError(f"servidor terminou durante startup (code={process.returncode})")
+0269 |         try:
+0270 |             request = Request(target, headers={"Accept": "application/json"})
+0271 |             with urlopen(request, timeout=2) as response:
+0272 |                 if 200 <= response.status < 300:
+0273 |                     if health_path == "/api/tags":
+0274 |                         _check_ollama_model(runtime_item)
+0275 |                     return True
+0276 |         except (OSError, HTTPError, URLError):
+0277 |             time.sleep(.5)
+0278 |     raise TimeoutError(f"endpoint não ficou pronto em {timeout}s: {target}")
+0279 |
+0280 |
+0281 | def _check_ollama_model(item):
+0282 |     tag = item.get("local_model_tag")
+0283 |     if not isinstance(tag, str) or not tag:
+0284 |         raise ValueError("ollama precisa de local_model_tag para provar que o modelo já está no disco")
+0285 |     target = urljoin(item["url"].rstrip("/") + "/", "api/tags")
+0286 |     with urlopen(Request(target, headers={"Accept": "application/json"}), timeout=5) as response:
+0287 |         available = json.loads(response.read()).get("models", [])
+0288 |     names = {model.get("name") or model.get("model") for model in available if isinstance(model, dict)}
+0289 |     if tag not in names:
+0290 |         raise RuntimeError(f"modelo Ollama {tag!r} não consta em /api/tags; não será baixado pela campanha")
+0291 |
+0292 |
+0293 | def _start_runtime(runtime, item, log_path, timeout, gpu_index=None):
+0294 |     env = os.environ.copy()
+0295 |     env.update(item.get("env", {}))
+0296 |     # Keep launch and request phases offline where the supported toolchains honor
+0297 |     # the standard Hugging Face switches; operator config still attests that the
+0298 |     # model artifact is already present for each runtime.
+0299 |     env["HF_HUB_OFFLINE"] = "1"
+0300 |     env["TRANSFORMERS_OFFLINE"] = "1"
+0301 |     if gpu_index is not None:
+0302 |         env["CUDA_VISIBLE_DEVICES"] = str(gpu_index)
+0303 |     log = Path(log_path).open("ab")
+0304 |     try:
+0305 |         process = subprocess.Popen(item["launch"], stdout=log, stderr=subprocess.STDOUT,
+0306 |                                    start_new_session=True, env=env)
+0307 |     except Exception:
+0308 |         log.close()
+0309 |         raise
+0310 |     try:
+0311 |         _http_ready(item["url"], item.get("health_path", "/health"), process, timeout, item)
+0312 |     except Exception:
+0313 |         _stop_runtime(process, log)
+0314 |         raise
+0315 |     return process, log
+0316 |
+0317 |
+0318 | def _assert_port_free(url):
+0319 |     parsed = urlsplit(url)
+0320 |     host = parsed.hostname
+0321 |     if host not in {"127.0.0.1", "::1"}:
+0322 |         raise ValueError("runtimes lançados devem escutar em localhost para o guard de porta")
+0323 |     port = parsed.port or (443 if parsed.scheme == "https" else 80)
+0324 |     family = socket.AF_INET6 if host == "::1" else socket.AF_INET
+0325 |     bind_host = "::1" if family == socket.AF_INET6 else "127.0.0.1"
+0326 |     with socket.socket(family, socket.SOCK_STREAM) as sock:
+0327 |         sock.settimeout(.25)
+0328 |         code = sock.connect_ex((bind_host, port))
+0329 |     if code == 0:
+0330 |         raise RuntimeError(f"porta {port} já possui listener; servidor preexistente não será substituído")
+0331 |
+0332 |
+0333 | def _cpu_quota_cores():
+0334 |     try:
+0335 |         quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+0336 |         if quota != "max":
+0337 |             return int(quota) / int(period)
+0338 |     except (OSError, ValueError, ZeroDivisionError):
+0339 |         pass
+0340 |     try:
+0341 |         quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text())
+0342 |         period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text())
+0343 |         return quota / period if quota > 0 and period > 0 else None
+0344 |     except (OSError, ValueError, ZeroDivisionError):
+0345 |         return None
+0346 |
+0347 |
+0348 | def host_snapshot(gpu_index=None):
+0349 |     snapshot = {"hostname": socket.gethostname(), "platform": platform.platform(),
+0350 |                 "logical_cpu_count": os.cpu_count(), "cpu_quota_cores": _cpu_quota_cores(),
+0351 |                 "cpu_affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None}
+0352 |     try:
+0353 |         import psutil
+0354 |         snapshot["physical_cpu_count"] = psutil.cpu_count(logical=False)
+0355 |     except ImportError:
+0356 |         snapshot["physical_cpu_count"] = None
+0357 |     from p2_telemetry import _gpu_rows
+0358 |     snapshot["gpu_rows"] = _gpu_rows(gpu_index)
+0359 |     return snapshot
+0360 |
+0361 |
+0362 | def runtime_versions(runtime_items):
+0363 |     versions = {}
+0364 |     for runtime, item in runtime_items.items():
+0365 |         executable = item["launch"][0]
+0366 |         try:
+0367 |             result = subprocess.run([executable, "--version"], text=True, capture_output=True,
+0368 |                                     timeout=10, check=False)
+0369 |             versions[runtime] = {"argv": [executable, "--version"], "returncode": result.returncode,
+0370 |                                  "stdout": result.stdout[-2000:], "stderr": result.stderr[-2000:]}
+0371 |         except (OSError, subprocess.SubprocessError) as exc:
+0372 |             versions[runtime] = {"argv": [executable, "--version"],
+0373 |                                  "error": f"{type(exc).__name__}: {exc}"}
+0374 |     return versions
+0375 |
+0376 |
+0377 | def _stop_runtime(process, log):
+0378 |     if process.poll() is None:
+0379 |         try:
+0380 |             os.killpg(process.pid, signal.SIGTERM)
+0381 |         except (OSError, ProcessLookupError):
+0382 |             process.terminate()
+0383 |         try:
+0384 |             process.wait(timeout=20)
+0385 |         except subprocess.TimeoutExpired:
+0386 |             try:
+0387 |                 os.killpg(process.pid, signal.SIGKILL)
+0388 |             except (OSError, ProcessLookupError):
+0389 |                 process.kill()
+0390 |             process.wait(timeout=5)
+0391 |     log.close()
+0392 |
+0393 |
+0394 | def _stats(values):
+0395 |     values = [float(value) for value in values
+0396 |               if isinstance(value, (int, float)) and math.isfinite(value)]
+0397 |     return {"n": len(values), "mean": statistics.mean(values) if values else None,
+0398 |             "median": statistics.median(values) if values else None,
+0399 |             "stdev_sample": statistics.stdev(values) if len(values) > 1 else None}
+0400 |
+0401 |
+0402 | def make_summary(rows, expected_blocks):
+0403 |     result = {"expected_blocks": expected_blocks, "expected_requests_per_runtime": expected_blocks * len(CONTEXTS),
+0404 |               "metrics": ["prompt_tokens", "completion_tokens", "ttft_s", "generation_s",
+0405 |                           "decode_tokens_s", "effective_tokens_s", "e2e_s",
+0406 |                           "prompt_token_delta_vs_source_llama"],
+0407 |               "runtimes": {}}
+0408 |     for runtime in RUNTIMES:
+0409 |         runtime_rows = [row for row in rows if row.get("runtime") == runtime]
+0410 |         by_context = {}
+0411 |         for context in CONTEXTS:
+0412 |             group = [row for row in runtime_rows if row.get("context_bucket") == context]
+0413 |             valid = [row for row in group if row.get("valid") is True]
+0414 |             by_context[str(context)] = {
+0415 |                 "attempts": len(group), "valid": len(valid), "failed": len(group) - len(valid),
+0416 |                 "coverage": len(valid) / (expected_blocks) if expected_blocks else None,
+0417 |                 "at_token_cap": sum(row.get("output_at_token_cap") is True for row in group),
+0418 |                 "requires_review": sum(row.get("comparability") == "requires_review" for row in group),
+0419 |                 "review_rows": [{"request_id": row.get("request_id"),
+0420 |                                  "reasons": row.get("comparability_reasons", [])}
+0421 |                                 for row in group if row.get("comparability") == "requires_review"],
+0422 |                 "errors": [{"request_id": row.get("request_id"), "error": row.get("error")}
+0423 |                            for row in group if row.get("valid") is not True],
+0424 |                 "metrics": {metric: _stats(row.get(metric) for row in valid)
+0425 |                             for metric in result["metrics"]},
+0426 |             }
+0427 |         all_valid = [row for row in runtime_rows if row.get("valid") is True]
+0428 |         result["runtimes"][runtime] = {
+0429 |             "attempts": len(runtime_rows), "valid": len(all_valid),
+0430 |             "failed": len(runtime_rows) - len(all_valid),
+0431 |             "coverage": len(all_valid) / (expected_blocks * len(CONTEXTS))
+0432 |             if expected_blocks else None,
+0433 |             "at_token_cap": sum(row.get("output_at_token_cap") is True for row in runtime_rows),
+0434 |             "requires_review": sum(row.get("comparability") == "requires_review" for row in runtime_rows),
+0435 |             "review_rows": [{"request_id": row.get("request_id"),
+0436 |                              "context_bucket": row.get("context_bucket"),
+0437 |                              "reasons": row.get("comparability_reasons", [])}
+0438 |                             for row in runtime_rows if row.get("comparability") == "requires_review"],
+0439 |             "by_context": by_context,
+0440 |         }
+0441 |     pairs = []
+0442 |     metric_names = result["metrics"]
+0443 |     for block in range(1, expected_blocks + 1):
+0444 |         for context in CONTEXTS:
+0445 |             cell = {(row.get("runtime")): row for row in rows
+0446 |                     if row.get("block") == block and row.get("context_bucket") == context}
+0447 |             for first_index, first_runtime in enumerate(RUNTIMES):
+0448 |                 for second_runtime in RUNTIMES[first_index + 1:]:
+0449 |                     first, second = cell.get(first_runtime), cell.get(second_runtime)
+0450 |                     input_comparable = bool(first and second and first.get("valid") is True
+0451 |                         and second.get("valid") is True
+0452 |                         and first.get("input_comparable") is True
+0453 |                         and second.get("input_comparable") is True
+0454 |                         and first.get("prompt_sha256") == second.get("prompt_sha256")
+0455 |                         and first.get("prompt_tokens") == second.get("prompt_tokens"))
+0456 |                     output_lengths_match = bool(input_comparable
+0457 |                         and first.get("completion_tokens") == second.get("completion_tokens")
+0458 |                         and first.get("completion_tokens_match_source") is True
+0459 |                         and second.get("completion_tokens_match_source") is True)
+0460 |                     comparison = {"block": block, "context_bucket": context,
+0461 |                                   "runtime_a": first_runtime, "runtime_b": second_runtime,
+0462 |                                   "valid_pair": output_lengths_match,
+0463 |                                   "input_comparable": input_comparable,
+0464 |                                   "output_lengths_match": output_lengths_match,
+0465 |                                   "output_length_discordant": bool(input_comparable and not output_lengths_match)}
+0466 |                     for metric in metric_names:
+0467 |                         a = first.get(metric) if first else None
+0468 |                         b = second.get(metric) if second else None
+0469 |                         comparison[metric + "_a"] = a
+0470 |                         comparison[metric + "_b"] = b
+0471 |                         metric_comparable = (input_comparable if metric == "ttft_s" else output_lengths_match)
+0472 |                         comparison[metric + "_delta_comparable"] = metric_comparable
+0473 |                         comparison[metric + "_delta_b_minus_a"] = (
+0474 |                             b - a if metric_comparable and isinstance(a, (int, float))
+0475 |                             and isinstance(b, (int, float)) else None)
+0476 |                     pairs.append(comparison)
+0477 |     result["pairwise_by_block_context"] = pairs
+0478 |     return result
+0479 |
+0480 |
+0481 | def completion_state(rows, blocks):
+0482 |     expected = blocks * len(RUNTIMES) * len(CONTEXTS)
+0483 |     expected_ids = {f"default-b{block:02d}-{context}-{runtime}"
+0484 |                     for block in range(1, blocks + 1)
+0485 |                     for context in CONTEXTS for runtime in RUNTIMES}
+0486 |     schedule_finished = ({row.get("request_id") for row in rows} == expected_ids
+0487 |                          and len(rows) == expected)
+0488 |     lookup = {(row.get("block"), row.get("context_bucket"), row.get("runtime")): row
+0489 |               for row in rows}
+0490 |     workload_match = True
+0491 |     for block in range(1, blocks + 1):
+0492 |         for context in CONTEXTS:
+0493 |             pair = [lookup.get((block, context, runtime)) for runtime in RUNTIMES]
+0494 |             if any(row is None for row in pair):
+0495 |                 workload_match = False
+0496 |                 continue
+0497 |             hashes = {row.get("request_sha256") for row in pair}
+0498 |             prompt_hashes = {row.get("prompt_sha256") for row in pair}
+0499 |             if len(hashes) != 1 or None in hashes or len(prompt_hashes) != 1:
+0500 |                 workload_match = False
+0501 |             if any(row.get("input_comparable") is not True for row in pair):
+0502 |                 workload_match = False
+0503 |     valid = schedule_finished and all(row.get("valid") is True for row in rows)
+0504 |     output_lengths_match = all(row.get("completion_tokens_match_source") is True for row in rows)
+0505 |     return {"schedule_finished": schedule_finished, "workload_match": workload_match,
+0506 |             "output_lengths_match_source": output_lengths_match,
+0507 |             "strict_pairwise_ready": workload_match and output_lengths_match,
+0508 |             "complete": valid and workload_match, "scheduled_request_rows": expected,
+0509 |             "recorded_request_rows": len(rows)}
+0510 |
+0511 |
+0512 | def run_comparison(campaign_dir, runtime_config_path, output_dir, *, blocks=None, mode="defaults",
+0513 |                    seed=42, telemetry_interval=1.0, startup_timeout=180, gpu_index=None):
+0514 |     campaign_dir = Path(campaign_dir).resolve()
+0515 |     runtime_config_path = Path(runtime_config_path).resolve()
+0516 |     output_dir = Path(output_dir).resolve()
+0517 |     source_manifest, runtime_config = _read_json(campaign_dir / "manifest.json"), _read_json(runtime_config_path)
+0518 |     count = blocks if blocks is not None else source_manifest.get("protocol", {}).get("confirmation_blocks")
+0519 |     (campaign_dir, source_manifest, prompts, count, max_tokens, source_model_sha256,
+0520 |      source_prompt_tokens, source_completion_tokens) = load_fixture(campaign_dir, count)
+0521 |     runtime_items = validate_runtime_config(runtime_config, source_model_sha256, mode)
+0522 |     if output_dir.exists() and any(output_dir.iterdir()):
+0523 |         raise ValueError("output deve estar vazio; não reutilize artefatos de outra execução")
+0524 |     output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+0525 |     try:
+0526 |         output_dir.chmod(0o700)
+0527 |     except OSError:
+0528 |         pass
+0529 |     old_umask = os.umask(0o077)
+0530 |     requests_path, first_response_path, warmup_path, events_path = (output_dir / name for name in
+0531 |         ("requests.jsonl", "first-response.jsonl", "warmup.jsonl", "events.jsonl"))
+0532 |     for path in (requests_path, first_response_path, warmup_path, events_path):
+0533 |         path.write_text("", encoding="utf-8")
+0534 |     order = balanced_schedule(count, seed)
+0535 |     launch_info = {}
+0536 |     for runtime, item in runtime_items.items():
+0537 |         launch_info[runtime] = {"url": item["url"], "model": item["model"],
+0538 |                                 "artifact_id": item["artifact_id"],
+0539 |                                 "artifact_sha256": item.get("artifact_sha256"),
+0540 |                                 "source_model_path": item["source_model_path"],
+0541 |                                 "source_model_sha256": item["source_model_sha256"],
+0542 |                                 "load_format": item.get("load_format"),
+0543 |                                 "quantization": item.get("quantization"),
+0544 |                                 "launch_argv": item["launch"],
+0545 |                                 "health_path": item.get("health_path", "/health"),
+0546 |                                 "env_keys": sorted(item.get("env", {}))}
+0547 |     machine = host_snapshot(gpu_index)
+0548 |     if gpu_index is not None and not machine.get("gpu_rows"):
+0549 |         raise RuntimeError(f"nvidia-smi não encontrou GPU física de índice {gpu_index}")
+0550 |     comparison_manifest = {
+0551 |         "schema_version": 1,
+0552 |         "comparison": "p2-runtime-defaults" if mode == "defaults" else "p2-runtime-common-context-8192",
+0553 |         "mode": mode, "complete": False,
+0554 |         "source_campaign": str(campaign_dir), "source_manifest_sha256": _sha256(campaign_dir / "manifest.json"),
+0555 |         "source_prompts_sha256": _sha256(campaign_dir / "prompts.json"),
+0556 |         "model_source_sha256": source_manifest.get("preflight", {}).get("model_sha256"),
+0557 |         "host": machine, "runtime_versions": runtime_versions(runtime_items),
+0558 |         "blocks": count, "contexts_content_tokens": list(CONTEXTS), "max_tokens": max_tokens,
+0559 |         "common_context_tokens": 8192 if mode == "common-context-8192" else None,
+0560 |         "source_llama_prompt_tokens": source_prompt_tokens,
+0561 |         "source_llama_completion_tokens": source_completion_tokens,
+0562 |         "telemetry_gpu_index": gpu_index,
+0563 |         "sampling": {"temperature": 0, "top_p": 1, "eos": "runtime default; not forced"},
+0564 |         "runtime_settings": ("runtime defaults; load_format/quantization identify required artifact formats"
+0565 |                              if mode == "defaults" else
+0566 |                              "common context 8192 across runtimes; remaining engine settings keep defaults"),
+0567 |         "request_concurrency": 1,
+0568 |         "first_response": "separate 128-content-token P2 tuning prompt; max_tokens=16",
+0569 |         "warmup": "separate shared 1024-content-token P2 tuning prompt; max_tokens=8",
+0570 |         "runtime_order_by_block": {str(index + 1): sequence for index, sequence in enumerate(order)},
+0571 |         "runtimes": launch_info,
+0572 |         "metrics": {"ttft_s": "first non-empty content event minus client request start",
+0573 |                      "generation_s": "last minus first content event when N>1 and events distinct",
+0574 |                      "decode_tokens_s": "(N-1)/generation_s; unavailable if generation_s unavailable",
+0575 |                      "effective_tokens_s": "N/e2e_s; N is observed completion usage, including early EOS",
+0576 |                      "e2e_s": "client request start through observing SSE [DONE]"},
+0577 |         "limitations": [
+0578 |             "identical prompt text and max_tokens are controlled; tokenizer/template prompt-token counts are runtime specific",
+0579 |             "artifact_id/hash identify weight/quantization differences; different artifacts confound a pure runtime comparison",
+0580 |             "engine defaults differ in context/KV/cache/batching/threads; this is a default-stack comparison, not a controlled kernel comparison",
+0581 |             "client timestamps are SSE event resolution, not per-token GPU timestamps",
+0582 |         ],
+0583 |     }
+0584 |     manifest_path = output_dir / "manifest.json"
+0585 |     manifest_path.write_text(json.dumps(comparison_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+0586 |     for path in (manifest_path, requests_path, first_response_path, warmup_path, events_path):
+0587 |         try:
+0588 |             path.chmod(0o600)
+0589 |         except OSError:
+0590 |             pass
+0591 |
+0592 |     max_tokens = max(1, max_tokens)
+0593 |     warmup_tokens = min(8, max_tokens)
+0594 |     first_response_tokens = min(16, max_tokens)
+0595 |     measured_rows = []
+0596 |     fixture_blocks = prompts["confirmation"]
+0597 |     first_response_prompt = prompts["tuning"]["128"]
+0598 |     warmup_prompt = prompts["tuning"]["1024"]
+0599 |     try:
+0600 |         with Telemetry(output_dir / "telemetry", telemetry_interval, gpu_index) as telemetry:
+0601 |             for block_index in range(count):
+0602 |                 source_block = fixture_blocks[block_index]
+0603 |                 for position, runtime in enumerate(order[block_index]):
+0604 |                     item = runtime_items[runtime]
+0605 |                     block_label = block_index + 1
+0606 |                     log_path = output_dir / f"{runtime}-block-{block_label:02d}.log"
+0607 |                     started = time.monotonic()
+0608 |                     process = log = None
+0609 |                     startup_error = None
+0610 |                     stop_error = None
+0611 |                     recorded_contexts = set()
+0612 |                     try:
+0613 |                         _assert_port_free(item["url"])
+0614 |                         with telemetry.sample("startup", {"runtime": runtime, "block": block_label,
+0615 |                                                             "order_position": position + 1}):
+0616 |                             process, log = _start_runtime(runtime, item, log_path, startup_timeout, gpu_index)
+0617 |                         _append_jsonl(events_path, {"event": "startup", "runtime": runtime,
+0618 |                             "block": block_label, "order_position": position + 1,
+0619 |                             "startup_s": time.monotonic() - started, "valid": True})
+0620 |                     except Exception as exc:
+0621 |                         startup_error = f"{type(exc).__name__}: {exc}"
+0622 |                         _append_jsonl(events_path, {"event": "startup", "runtime": runtime,
+0623 |                             "block": block_label, "order_position": position + 1,
+0624 |                             "startup_s": time.monotonic() - started, "valid": False, "error": startup_error})
+0625 |                     try:
+0626 |                         if startup_error is None:
+0627 |                             first_response_id = f"first-response-b{block_label:02d}-{runtime}"
+0628 |                             with telemetry.sample("first_response", {"runtime": runtime, "block": block_label}):
+0629 |                                 first_response_row = measure(item["url"], item["model"],
+0630 |                                     [{"role": "user", "content": first_response_prompt}], first_response_tokens,
+0631 |                                     api_key=os.environ.get(item.get("api_key_env", ""), ""),
+0632 |                                     request_id=first_response_id, llama_cpp_extensions=False)
+0633 |                             first_response_row.update(runtime=runtime, block=block_label,
+0634 |                                                       phase="first_response", content_token_count=128)
+0635 |                             _append_jsonl(first_response_path, first_response_row)
+0636 |                             warmup_id = f"warmup-b{block_label:02d}-{runtime}"
+0637 |                             with telemetry.sample("warmup", {"runtime": runtime, "block": block_label}):
+0638 |                                 warmup_row = measure(item["url"], item["model"],
+0639 |                                     [{"role": "user", "content": warmup_prompt}], warmup_tokens,
+0640 |                                     api_key=os.environ.get(item.get("api_key_env", ""), ""),
+0641 |                                     request_id=warmup_id, llama_cpp_extensions=False)
+0642 |                             warmup_row.update(runtime=runtime, block=block_label,
+0643 |                                               phase="warmup", content_token_count=1024)
+0644 |                             _append_jsonl(warmup_path, warmup_row)
+0645 |                             for context in CONTEXTS:
+0646 |                                 prompt = source_block[str(context)]
+0647 |                                 request_id = f"default-b{block_label:02d}-{context}-{runtime}"
+0648 |                                 metadata = {"runtime": runtime, "block": block_label,
+0649 |                                             "order_position": position + 1, "context_bucket": context,
+0650 |                                             "content_token_count": context, "request_id": request_id,
+0651 |                                             "pair_id": f"default-b{block_label:02d}-{context}",
+0652 |                                             "condition": runtime,
+0653 |                                             "max_tokens": max_tokens,
+0654 |                                             "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+0655 |                                             "source_prompt_tokens_expected": source_prompt_tokens.get(
+0656 |                                                 f"{block_label}-{context}"),
+0657 |                                             "source_completion_tokens_expected": source_completion_tokens.get(
+0658 |                                                 f"{block_label}-{context}"),
+0659 |                                             "warmup_valid": warmup_row.get("valid") is True,
+0660 |                                             "first_response_valid": first_response_row.get("valid") is True,
+0661 |                                             "artifact_id": item["artifact_id"],
+0662 |                                             "artifact_sha256": item.get("artifact_sha256")}
+0663 |                                 try:
+0664 |                                     with telemetry.sample("measure", {key: metadata[key] for key in
+0665 |                                             ("runtime", "block", "context_bucket", "request_id")}):
+0666 |                                         row = measure(item["url"], item["model"],
+0667 |                                             [{"role": "user", "content": prompt}], max_tokens,
+0668 |                                             api_key=os.environ.get(item.get("api_key_env", ""), ""),
+0669 |                                             request_id=request_id, llama_cpp_extensions=False)
+0670 |                                 except Exception as exc:
+0671 |                                     row = {"request_id": request_id, "valid": False,
+0672 |                                            "error": f"{type(exc).__name__}: {exc}"}
+0673 |                                 row.update(metadata)
+0674 |                                 row["prompt_token_delta_vs_source_llama"] = (
+0675 |                                     row.get("prompt_tokens") - metadata["source_prompt_tokens_expected"]
+0676 |                                     if isinstance(row.get("prompt_tokens"), int)
+0677 |                                     and isinstance(metadata["source_prompt_tokens_expected"], int) else None)
+0678 |                                 row["prompt_tokens_match_source"] = (
+0679 |                                     row.get("prompt_tokens") == metadata["source_prompt_tokens_expected"]
+0680 |                                     if metadata["source_prompt_tokens_expected"] is not None else False)
+0681 |                                 row["completion_tokens_match_source"] = (
+0682 |                                     row.get("completion_tokens") == metadata["source_completion_tokens_expected"]
+0683 |                                     if metadata["source_completion_tokens_expected"] is not None else False)
+0684 |                                 review_reasons = []
+0685 |                                 if not row["prompt_tokens_match_source"]:
+0686 |                                     review_reasons.append("prompt_tokens diverge from the P2 source template count")
+0687 |                                 if not row["completion_tokens_match_source"]:
+0688 |                                     review_reasons.append("completion length differs from P2 source; EOS/cap/output needs review")
+0689 |                                 row["comparability_reasons"] = review_reasons
+0690 |                                 row["input_comparable"] = row["prompt_tokens_match_source"] is True
+0691 |                                 row["comparability"] = (
+0692 |                                     "comparable" if row["input_comparable"]
+0693 |                                     and row["completion_tokens_match_source"] else "requires_review")
+0694 |                                 if row.get("valid") is True and (metadata["warmup_valid"] is not True
+0695 |                                                                   or metadata["first_response_valid"] is not True):
+0696 |                                     row["valid"] = False
+0697 |                                     row["error"] = "first-response/warmup inválido; estado de operação não comprovado"
+0698 |                                 row["output_at_token_cap"] = (
+0699 |                                     isinstance(row.get("completion_tokens"), int)
+0700 |                                     and row["completion_tokens"] >= max_tokens)
+0701 |                                 measured_rows.append(row)
+0702 |                                 _append_jsonl(requests_path, row)
+0703 |                                 recorded_contexts.add(context)
+0704 |                     except Exception as exc:
+0705 |                         startup_error = startup_error or f"{type(exc).__name__}: {exc}"
+0706 |                         _append_jsonl(events_path, {"event": "runtime_block", "runtime": runtime,
+0707 |                             "block": block_label, "valid": False, "error": startup_error})
+0708 |                     finally:
+0709 |                         if process is not None and log is not None:
+0710 |                             stop_started = time.monotonic()
+0711 |                             try:
+0712 |                                 _stop_runtime(process, log)
+0713 |                                 _append_jsonl(events_path, {"event": "stop", "runtime": runtime,
+0714 |                                     "block": block_label, "stop_s": time.monotonic() - stop_started,
+0715 |                                     "valid": True})
+0716 |                             except Exception as exc:
+0717 |                                 stop_error = f"{type(exc).__name__}: {exc}"
+0718 |                                 _append_jsonl(events_path, {"event": "stop", "runtime": runtime,
+0719 |                                     "block": block_label, "valid": False,
+0720 |                                     "error": stop_error})
+0721 |                     if startup_error:
+0722 |                         for context in CONTEXTS:
+0723 |                             if context in recorded_contexts:
+0724 |                                 continue
+0725 |                             prompt = source_block[str(context)]
+0726 |                             row = {"runtime": runtime, "block": block_label,
+0727 |                                    "order_position": position + 1, "context_bucket": context,
+0728 |                                    "content_token_count": context,
+0729 |                                    "request_id": f"default-b{block_label:02d}-{context}-{runtime}",
+0730 |                                    "pair_id": f"default-b{block_label:02d}-{context}",
+0731 |                                    "condition": runtime,
+0732 |                                    "max_tokens": max_tokens,
+0733 |                                    "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+0734 |                                    "valid": False, "error": startup_error,
+0735 |                                    "warmup_valid": False}
+0736 |                             measured_rows.append(row)
+0737 |                             _append_jsonl(requests_path, row)
+0738 |                     if stop_error:
+0739 |                         raise RuntimeError(f"não foi possível confirmar parada de {runtime}; interrupção para impedir sobreposição")
+0740 |                     _write_summary(output_dir, comparison_manifest, measured_rows, count)
+0741 |     finally:
+0742 |         # complete means every scheduled comparison row has an explicit outcome,
+0743 |         # not that every server/request succeeded.
+0744 |         comparison_manifest.update(completion_state(measured_rows, count))
+0745 |         comparison_manifest["completed_unix"] = time.time()
+0746 |         manifest_path.write_text(json.dumps(comparison_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+0747 |         _write_summary(output_dir, comparison_manifest, measured_rows, count)
+0748 |         os.umask(old_umask)
+0749 |     return output_dir
+0750 |
+0751 |
+0752 | def _write_summary(output_dir, manifest, rows, blocks):
+0753 |     summary = make_summary(rows, blocks)
+0754 |     artifacts = [manifest.get("runtimes", {}).get(runtime, {}).get("artifact_sha256") for runtime in RUNTIMES]
+0755 |     summary["same_artifact_sha256_all_runtimes"] = bool(artifacts and all(artifacts)
+0756 |                                                         and len(set(artifacts)) == 1)
+0757 |     sources = [manifest.get("runtimes", {}).get(runtime, {}).get("source_model_sha256")
+0758 |                for runtime in RUNTIMES]
+0759 |     summary["same_source_model_sha256_all_runtimes"] = bool(sources and all(sources)
+0760 |                                                             and len(set(sources)) == 1)
+0761 |     summary["complete"] = manifest.get("complete") is True
+0762 |     (Path(output_dir) / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+0763 |                                                    encoding="utf-8")
+0764 |
+0765 |
+0766 | def parse_args(argv=None):
+0767 |     parser = argparse.ArgumentParser(description=__doc__)
+0768 |     parser.add_argument("--campaign", required=True, help="diretório privado da campanha P2 formal concluída")
+0769 |     parser.add_argument("--runtimes", required=True, help="JSON privado de runtimes, launch argv e artefatos")
+0770 |     parser.add_argument("--output", required=True, help="diretório privado novo para esta comparação")
+0771 |     parser.add_argument("--blocks", type=int, help="blocos P2; mínimo 3 e limitado pelo manifesto")
+0772 |     parser.add_argument("--mode", choices=("defaults", "common-context-8192"), default="defaults",
+0773 |                         help="defaults ou suplemento separado com contexto comum de 8192 tokens")
+0774 |     parser.add_argument("--seed", type=int, default=42)
+0775 |     parser.add_argument("--telemetry-interval", type=float, default=1.0)
+0776 |     parser.add_argument("--startup-timeout", type=float, default=180)
+0777 |     parser.add_argument("--gpu-index", type=int, help="filtra telemetria e expõe apenas este índice via CUDA_VISIBLE_DEVICES")
+0778 |     args = parser.parse_args(argv)
+0779 |     if args.telemetry_interval <= 0 or args.startup_timeout <= 0:
+0780 |         parser.error("telemetry interval e startup timeout devem ser positivos")
+0781 |     return args
+0782 |
+0783 |
+0784 | def main(argv=None):
+0785 |     args = parse_args(argv)
+0786 |     output = run_comparison(args.campaign, args.runtimes, args.output, blocks=args.blocks, mode=args.mode,
+0787 |                             seed=args.seed, telemetry_interval=args.telemetry_interval,
+0788 |                             startup_timeout=args.startup_timeout, gpu_index=args.gpu_index)
+0789 |     manifest = _read_json(Path(output) / "manifest.json")
+0790 |     print(output)
+0791 |     if manifest.get("complete") is not True:
+0792 |         print("comparação incompleta ou inválida; artefatos privados preservados", file=sys.stderr)
+0793 |         return 2
+0794 |     return 0
+0795 |
+0796 |
+0797 | if __name__ == "__main__":
+0798 |     raise SystemExit(main())
 ```

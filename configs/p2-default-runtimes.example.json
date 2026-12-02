@@ -1,0 +1,70 @@
+{
+  "runtimes": {
+    "llama_cpp": {
+      "url": "http://127.0.0.1:8080",
+      "health_path": "/health",
+      "model": "qwen-local",
+      "artifact_id": "/models/Qwen2.5-7B-Instruct-Q8_0.gguf",
+      "artifact_sha256": null,
+      "source_model_path": "/models/Qwen2.5-7B-Instruct-Q8_0.gguf",
+      "source_model_sha256": "COPY_FROM_P2_MANIFEST_PREFLIGHT_MODEL_SHA256",
+      "weights_prepared": true,
+      "launch": [
+        "llama-server",
+        "-m",
+        "/models/Qwen2.5-7B-Instruct-Q8_0.gguf",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8080",
+        "--alias",
+        "qwen-local"
+      ]
+    },
+    "ollama": {
+      "url": "http://127.0.0.1:11434",
+      "health_path": "/api/tags",
+      "model": "qwen-local:latest",
+      "local_model_tag": "qwen-local:latest",
+      "artifact_id": "ollama:qwen-local:latest",
+      "artifact_sha256": null,
+      "source_model_path": "/models/Qwen2.5-7B-Instruct-Q8_0.gguf",
+      "source_model_sha256": "COPY_FROM_P2_MANIFEST_PREFLIGHT_MODEL_SHA256",
+      "weights_prepared": true,
+      "env": {
+        "OLLAMA_HOST": "127.0.0.1:11434"
+      },
+      "launch": [
+        "ollama",
+        "serve"
+      ]
+    },
+    "vllm": {
+      "url": "http://127.0.0.1:8000",
+      "health_path": "/health",
+      "model": "/models/Qwen2.5-7B-Instruct",
+      "artifact_id": "/models/Qwen2.5-7B-Instruct-Q8_0.gguf",
+      "artifact_sha256": null,
+      "source_model_path": "/models/Qwen2.5-7B-Instruct-Q8_0.gguf",
+      "source_model_sha256": "COPY_FROM_P2_MANIFEST_PREFLIGHT_MODEL_SHA256",
+      "weights_prepared": true,
+      "load_format": "gguf",
+      "quantization": "gguf",
+      "launch": [
+        "vllm",
+        "serve",
+        "/models/Qwen2.5-7B-Instruct-Q8_0.gguf",
+        "--load-format",
+        "gguf",
+        "--quantization",
+        "gguf",
+        "--tokenizer",
+        "/models/Qwen2.5-7B-Instruct",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8000"
+      ]
+    }
+  }
+}
