@@ -143,13 +143,19 @@ def make_prompt(url, target, seed):
 
 
 def server_args(args, cfg):
-    return [args.server_bin, "-m", str(args.model_path), "--host", args.host, "--port", str(args.port),
-            "--ctx-size", str(args.context), "--parallel", "1", "--jinja",
-            "--alias", args.model_alias,
-            "--n-gpu-layers", str(cfg["layers"]), "-t", str(cfg["threads"]),
-            "-tb", str(cfg["threads"]),
-            "-b", str(cfg["batch"]), "-ub", str(cfg["ubatch"]),
-            "--flash-attn", "on" if cfg["flash_attention"] else "off"] + args.server_extra
+    command = [args.server_bin, "-m", str(args.model_path), "--host", args.host, "--port", str(args.port),
+               "--ctx-size", str(args.context), "--parallel", "1", "--jinja",
+               "--alias", args.model_alias,
+               "-lv", "4",
+               "--n-gpu-layers", str(cfg["layers"]), "-t", str(cfg["threads"]),
+               "-tb", str(cfg["threads"]),
+               "-b", str(cfg["batch"]), "-ub", str(cfg["ubatch"]),
+               "--flash-attn", "on" if cfg["flash_attention"] else "off"]
+    # CUDA_VISIBLE_DEVICES remaps the selected physical GPU to CUDA0 in this
+    # process. Recent llama.cpp builds require --device to enable offload.
+    if args.require_gpu:
+        command.extend(["--device", "CUDA0"])
+    return command + args.server_extra
 
 
 def wait_ready(url, proc, timeout):
@@ -317,7 +323,8 @@ def check_preflight(args):
             raise RuntimeError(f"GPU selecionada {args.gpu_index} não está em nvidia-smi: {sorted(gpu_ids)}")
     controlled = {"-m", "--model", "--ctx-size", "-c", "--n-gpu-layers", "-ngl", "--parallel",
                   "-t", "--threads", "-b", "--batch-size", "-ub", "--ubatch-size", "--flash-attn",
-                  "--alias", "--host", "--port"}
+                  "--alias", "--host", "--port", "--device", "-dev", "-lv", "--verbosity",
+                  "--log-verbosity"}
     conflicts = [flag for flag in args.server_extra if flag in controlled]
     if conflicts:
         raise ValueError(f"--server-extra não pode substituir opções controladas da campanha: {conflicts}")

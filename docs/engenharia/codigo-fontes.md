@@ -1895,7 +1895,7 @@ SHA-256: `997246d46daf3f0f3b5cbffd904fb19d5df8b1824a9c0a7413203d6b9606692b`.
 
 ## scripts/p2_campaign.py
 
-SHA-256: `12c8bc71d836f5c4f170980f457fdc18683b8f640ce21b2add13e19cf95a4e47`.
+SHA-256: `1ce431c175e0f76acf9b44a09945186aad46bbc865d92eff547ab02e4f257cb4`.
 
 | Função/classe | Linhas |
 |---|---|
@@ -1905,26 +1905,26 @@ SHA-256: `12c8bc71d836f5c4f170980f457fdc18683b8f640ce21b2add13e19cf95a4e47`.
 | `http_json` | 97–101 |
 | `tokenize` | 104–109 |
 | `make_prompt` | 112–142 |
-| `server_args` | 145–152 |
-| `wait_ready` | 155–167 |
-| `start_and_wait` | 170–200 |
-| `baseline` | 203–205 |
-| `candidates` | 208–232 |
-| `affinity_cpu_count` | 235–248 |
-| `cgroup_cpu_quota_cores` | 251–268 |
-| `effective_cpu_count` | 271–277 |
-| `write_jsonl` | 280–283 |
-| `check_preflight` | 286–406 |
-| `run_request` | 409–425 |
-| `run_batch` | 428–439 |
-| `collect_diagnostics` | 442–450 |
-| `start_server` | 453–464 |
-| `stop_server` | 467–475 |
-| `execute` | 478–688 |
-| `median` | 691–696 |
-| `choose_factor` | 699–723 |
-| `make_demo` | 726–733 |
-| `parse_args` | 736–765 |
+| `server_args` | 145–158 |
+| `wait_ready` | 161–173 |
+| `start_and_wait` | 176–206 |
+| `baseline` | 209–211 |
+| `candidates` | 214–238 |
+| `affinity_cpu_count` | 241–254 |
+| `cgroup_cpu_quota_cores` | 257–274 |
+| `effective_cpu_count` | 277–283 |
+| `write_jsonl` | 286–289 |
+| `check_preflight` | 292–413 |
+| `run_request` | 416–432 |
+| `run_batch` | 435–446 |
+| `collect_diagnostics` | 449–457 |
+| `start_server` | 460–471 |
+| `stop_server` | 474–482 |
+| `execute` | 485–695 |
+| `median` | 698–703 |
+| `choose_factor` | 706–730 |
+| `make_demo` | 733–740 |
+| `parse_args` | 743–772 |
 
 ```text
 0001 | #!/usr/bin/env python3
@@ -2072,634 +2072,641 @@ SHA-256: `12c8bc71d836f5c4f170980f457fdc18683b8f640ce21b2add13e19cf95a4e47`.
 0143 |
 0144 |
 0145 | def server_args(args, cfg):
-0146 |     return [args.server_bin, "-m", str(args.model_path), "--host", args.host, "--port", str(args.port),
-0147 |             "--ctx-size", str(args.context), "--parallel", "1", "--jinja",
-0148 |             "--alias", args.model_alias,
-0149 |             "--n-gpu-layers", str(cfg["layers"]), "-t", str(cfg["threads"]),
-0150 |             "-tb", str(cfg["threads"]),
-0151 |             "-b", str(cfg["batch"]), "-ub", str(cfg["ubatch"]),
-0152 |             "--flash-attn", "on" if cfg["flash_attention"] else "off"] + args.server_extra
-0153 |
-0154 |
-0155 | def wait_ready(url, proc, timeout):
-0156 |     deadline = time.monotonic() + timeout
-0157 |     last = None
-0158 |     while time.monotonic() < deadline:
-0159 |         if proc.poll() is not None:
-0160 |             raise RuntimeError(f"llama-server terminou antes de ficar pronto (code={proc.returncode})")
-0161 |         try:
-0162 |             http_json(url.rstrip("/") + "/health", timeout=3)
-0163 |             return time.monotonic() - (deadline - timeout)
-0164 |         except Exception as exc:
-0165 |             last = exc
-0166 |             time.sleep(.5)
-0167 |     raise TimeoutError(f"llama-server não ficou pronto em {timeout}s: {last}")
-0168 |
-0169 |
-0170 | def start_and_wait(url, proc, timeout, telemetry, metadata, rows, output, log_path=None,
-0171 |                    require_gpu=False, model_block_count=None):
-0172 |     started = time.monotonic()
-0173 |     try:
-0174 |         with telemetry.sample("startup", metadata):
-0175 |             elapsed = wait_ready(url, proc, timeout)
-0176 |         backend_info = {"gpu_backend_verified": None, "offloaded_layers": None}
-0177 |         if require_gpu:
-0178 |             log_text = Path(log_path).read_text(encoding="utf-8", errors="replace") if log_path else ""
-0179 |             offloaded = [int(match.group(1)) for match in
-0180 |                          re.finditer(r"offloaded\s+(\d+)\s*/\s*\d+\s+layers\s+to\s+GPU", log_text, re.I)]
-0181 |             cuda_visible = bool(re.search(r"CUDA", log_text, re.I))
-0182 |             offloaded_count = max(offloaded) if offloaded else 0
-0183 |             requested = metadata.get("config", {}).get("layers", 0)
-0184 |             expected = min(requested, model_block_count or requested)
-0185 |             if not cuda_visible or offloaded_count < expected or offloaded_count < 1:
-0186 |                 raise RuntimeError(f"CUDA/offload validation failed: CUDA={cuda_visible}, "
-0187 |                                    f"offloaded={offloaded_count}, expected_at_least={expected}")
-0188 |             backend_info = {"gpu_backend_verified": True, "offloaded_layers": offloaded_count}
-0189 |         row = {"success": True, "ready_latency_s": elapsed, "startup_monotonic_s": started,
-0190 |                "ready_monotonic_s": time.monotonic(), **backend_info, **metadata}
-0191 |     except Exception as exc:
-0192 |         row = {"success": False, "ready_latency_s": None, "startup_monotonic_s": started,
-0193 |                "ready_monotonic_s": time.monotonic(), "gpu_backend_verified": False if require_gpu else None,
-0194 |                "offloaded_layers": None, "error": f"{type(exc).__name__}: {exc}", **metadata}
-0195 |         rows.append(row)
-0196 |         write_jsonl(output, rows)
-0197 |         raise
-0198 |     rows.append(row)
-0199 |     write_jsonl(output, rows)
-0200 |     return row
-0201 |
-0202 |
-0203 | def baseline(args):
-0204 |     cores = effective_cpu_count()
-0205 |     return {"layers": args.initial_layers, "threads": cores, "batch": 256, "ubatch": 128, "flash_attention": False}
-0206 |
+0146 |     command = [args.server_bin, "-m", str(args.model_path), "--host", args.host, "--port", str(args.port),
+0147 |                "--ctx-size", str(args.context), "--parallel", "1", "--jinja",
+0148 |                "--alias", args.model_alias,
+0149 |                "-lv", "4",
+0150 |                "--n-gpu-layers", str(cfg["layers"]), "-t", str(cfg["threads"]),
+0151 |                "-tb", str(cfg["threads"]),
+0152 |                "-b", str(cfg["batch"]), "-ub", str(cfg["ubatch"]),
+0153 |                "--flash-attn", "on" if cfg["flash_attention"] else "off"]
+0154 |     # CUDA_VISIBLE_DEVICES remaps the selected physical GPU to CUDA0 in this
+0155 |     # process. Recent llama.cpp builds require --device to enable offload.
+0156 |     if args.require_gpu:
+0157 |         command.extend(["--device", "CUDA0"])
+0158 |     return command + args.server_extra
+0159 |
+0160 |
+0161 | def wait_ready(url, proc, timeout):
+0162 |     deadline = time.monotonic() + timeout
+0163 |     last = None
+0164 |     while time.monotonic() < deadline:
+0165 |         if proc.poll() is not None:
+0166 |             raise RuntimeError(f"llama-server terminou antes de ficar pronto (code={proc.returncode})")
+0167 |         try:
+0168 |             http_json(url.rstrip("/") + "/health", timeout=3)
+0169 |             return time.monotonic() - (deadline - timeout)
+0170 |         except Exception as exc:
+0171 |             last = exc
+0172 |             time.sleep(.5)
+0173 |     raise TimeoutError(f"llama-server não ficou pronto em {timeout}s: {last}")
+0174 |
+0175 |
+0176 | def start_and_wait(url, proc, timeout, telemetry, metadata, rows, output, log_path=None,
+0177 |                    require_gpu=False, model_block_count=None):
+0178 |     started = time.monotonic()
+0179 |     try:
+0180 |         with telemetry.sample("startup", metadata):
+0181 |             elapsed = wait_ready(url, proc, timeout)
+0182 |         backend_info = {"gpu_backend_verified": None, "offloaded_layers": None}
+0183 |         if require_gpu:
+0184 |             log_text = Path(log_path).read_text(encoding="utf-8", errors="replace") if log_path else ""
+0185 |             offloaded = [int(match.group(1)) for match in
+0186 |                          re.finditer(r"offloaded\s+(\d+)\s*/\s*\d+\s+layers\s+to\s+GPU", log_text, re.I)]
+0187 |             cuda_visible = bool(re.search(r"CUDA", log_text, re.I))
+0188 |             offloaded_count = max(offloaded) if offloaded else 0
+0189 |             requested = metadata.get("config", {}).get("layers", 0)
+0190 |             expected = min(requested, model_block_count or requested)
+0191 |             if not cuda_visible or offloaded_count < expected or offloaded_count < 1:
+0192 |                 raise RuntimeError(f"CUDA/offload validation failed: CUDA={cuda_visible}, "
+0193 |                                    f"offloaded={offloaded_count}, expected_at_least={expected}")
+0194 |             backend_info = {"gpu_backend_verified": True, "offloaded_layers": offloaded_count}
+0195 |         row = {"success": True, "ready_latency_s": elapsed, "startup_monotonic_s": started,
+0196 |                "ready_monotonic_s": time.monotonic(), **backend_info, **metadata}
+0197 |     except Exception as exc:
+0198 |         row = {"success": False, "ready_latency_s": None, "startup_monotonic_s": started,
+0199 |                "ready_monotonic_s": time.monotonic(), "gpu_backend_verified": False if require_gpu else None,
+0200 |                "offloaded_layers": None, "error": f"{type(exc).__name__}: {exc}", **metadata}
+0201 |         rows.append(row)
+0202 |         write_jsonl(output, rows)
+0203 |         raise
+0204 |     rows.append(row)
+0205 |     write_jsonl(output, rows)
+0206 |     return row
 0207 |
-0208 | def candidates(args, base):
-0209 |     total = args.total_layers
-0210 |     max_layers = total if total is not None else read_gguf_block_count(args.model_path)
-0211 |     half_layers = max(1, max_layers // 2)
-0212 |     cores = effective_cpu_count()
-0213 |     half_threads = max(1, cores // 2)
-0214 |     options = [
-0215 |         ("layers", [half_layers, max_layers]),
-0216 |         ("threads", [half_threads, cores]),
-0217 |         ("batch", [256, 512]),
-0218 |         ("ubatch", [128, 256]),
-0219 |         ("flash_attention", [False, True]),
-0220 |     ]
-0221 |     rows = []
-0222 |     seen = set()
-0223 |     for factor, values in options:
-0224 |         for value in values:
-0225 |             cfg = dict(base)
-0226 |             cfg[factor] = value
-0227 |             fingerprint = tuple(sorted(cfg.items()))
-0228 |             if fingerprint in seen or cfg == base:
-0229 |                 continue
-0230 |             seen.add(fingerprint)
-0231 |             rows.append((factor, cfg))
-0232 |     return rows
-0233 |
-0234 |
-0235 | def affinity_cpu_count():
-0236 |     if hasattr(os, "sched_getaffinity"):
-0237 |         try:
-0238 |             return max(1, len(os.sched_getaffinity(0)))
-0239 |         except OSError:
-0240 |             pass
-0241 |     try:
-0242 |         import psutil
-0243 |         affinity = psutil.Process().cpu_affinity()
-0244 |         if affinity:
-0245 |             return len(affinity)
-0246 |     except (ImportError, OSError, AttributeError, NotImplementedError):
-0247 |         pass
-0248 |     return max(1, os.cpu_count() or 1)
-0249 |
-0250 |
-0251 | def cgroup_cpu_quota_cores(cgroup_root=Path("/sys/fs/cgroup")):
-0252 |     """Return a finite cgroup CPU quota in cores, or None when unlimited."""
-0253 |     try:
-0254 |         quota, period = (cgroup_root / "cpu.max").read_text().split()[:2]
-0255 |         if quota != "max":
-0256 |             quota_value, period_value = int(quota), int(period)
-0257 |             return quota_value / period_value if quota_value > 0 and period_value > 0 else None
-0258 |     except (OSError, ValueError, IndexError):
-0259 |         pass
-0260 |     for directory in (cgroup_root / "cpu", cgroup_root):
-0261 |         try:
-0262 |             quota_value = int((directory / "cpu.cfs_quota_us").read_text().strip())
-0263 |             period_value = int((directory / "cpu.cfs_period_us").read_text().strip())
-0264 |             if quota_value > 0 and period_value > 0:
-0265 |                 return quota_value / period_value
-0266 |         except (OSError, ValueError):
-0267 |             continue
-0268 |     return None
-0269 |
-0270 |
-0271 | def effective_cpu_count(affinity_count=None, quota_cores=None):
-0272 |     """Cap affinity CPUs by the floor of quota, retaining at least one CPU."""
-0273 |     affinity_count = affinity_count if affinity_count is not None else affinity_cpu_count()
-0274 |     quota_cores = cgroup_cpu_quota_cores() if quota_cores is None else quota_cores
-0275 |     if quota_cores is None:
-0276 |         return max(1, affinity_count)
-0277 |     return max(1, min(affinity_count, int(quota_cores)))
-0278 |
-0279 |
-0280 | def write_jsonl(path, rows):
-0281 |     with path.open("w", encoding="utf-8") as f:
-0282 |         for row in rows:
-0283 |             f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+0208 |
+0209 | def baseline(args):
+0210 |     cores = effective_cpu_count()
+0211 |     return {"layers": args.initial_layers, "threads": cores, "batch": 256, "ubatch": 128, "flash_attention": False}
+0212 |
+0213 |
+0214 | def candidates(args, base):
+0215 |     total = args.total_layers
+0216 |     max_layers = total if total is not None else read_gguf_block_count(args.model_path)
+0217 |     half_layers = max(1, max_layers // 2)
+0218 |     cores = effective_cpu_count()
+0219 |     half_threads = max(1, cores // 2)
+0220 |     options = [
+0221 |         ("layers", [half_layers, max_layers]),
+0222 |         ("threads", [half_threads, cores]),
+0223 |         ("batch", [256, 512]),
+0224 |         ("ubatch", [128, 256]),
+0225 |         ("flash_attention", [False, True]),
+0226 |     ]
+0227 |     rows = []
+0228 |     seen = set()
+0229 |     for factor, values in options:
+0230 |         for value in values:
+0231 |             cfg = dict(base)
+0232 |             cfg[factor] = value
+0233 |             fingerprint = tuple(sorted(cfg.items()))
+0234 |             if fingerprint in seen or cfg == base:
+0235 |                 continue
+0236 |             seen.add(fingerprint)
+0237 |             rows.append((factor, cfg))
+0238 |     return rows
+0239 |
+0240 |
+0241 | def affinity_cpu_count():
+0242 |     if hasattr(os, "sched_getaffinity"):
+0243 |         try:
+0244 |             return max(1, len(os.sched_getaffinity(0)))
+0245 |         except OSError:
+0246 |             pass
+0247 |     try:
+0248 |         import psutil
+0249 |         affinity = psutil.Process().cpu_affinity()
+0250 |         if affinity:
+0251 |             return len(affinity)
+0252 |     except (ImportError, OSError, AttributeError, NotImplementedError):
+0253 |         pass
+0254 |     return max(1, os.cpu_count() or 1)
+0255 |
+0256 |
+0257 | def cgroup_cpu_quota_cores(cgroup_root=Path("/sys/fs/cgroup")):
+0258 |     """Return a finite cgroup CPU quota in cores, or None when unlimited."""
+0259 |     try:
+0260 |         quota, period = (cgroup_root / "cpu.max").read_text().split()[:2]
+0261 |         if quota != "max":
+0262 |             quota_value, period_value = int(quota), int(period)
+0263 |             return quota_value / period_value if quota_value > 0 and period_value > 0 else None
+0264 |     except (OSError, ValueError, IndexError):
+0265 |         pass
+0266 |     for directory in (cgroup_root / "cpu", cgroup_root):
+0267 |         try:
+0268 |             quota_value = int((directory / "cpu.cfs_quota_us").read_text().strip())
+0269 |             period_value = int((directory / "cpu.cfs_period_us").read_text().strip())
+0270 |             if quota_value > 0 and period_value > 0:
+0271 |                 return quota_value / period_value
+0272 |         except (OSError, ValueError):
+0273 |             continue
+0274 |     return None
+0275 |
+0276 |
+0277 | def effective_cpu_count(affinity_count=None, quota_cores=None):
+0278 |     """Cap affinity CPUs by the floor of quota, retaining at least one CPU."""
+0279 |     affinity_count = affinity_count if affinity_count is not None else affinity_cpu_count()
+0280 |     quota_cores = cgroup_cpu_quota_cores() if quota_cores is None else quota_cores
+0281 |     if quota_cores is None:
+0282 |         return max(1, affinity_count)
+0283 |     return max(1, min(affinity_count, int(quota_cores)))
 0284 |
 0285 |
-0286 | def check_preflight(args):
-0287 |     if args.output.exists() and any(args.output.iterdir()):
-0288 |         raise FileExistsError(f"refusing to overwrite non-empty campaign directory: {args.output}")
-0289 |     if not args.model_path.is_file():
-0290 |         raise FileNotFoundError(f"modelo local não encontrado: {args.model_path}; preflight não baixa pesos")
-0291 |     if not os.access(args.model_path, os.R_OK):
-0292 |         raise PermissionError(f"modelo sem permissão de leitura: {args.model_path}")
-0293 |     if not shutil.which(args.server_bin) and not Path(args.server_bin).is_file():
-0294 |         raise FileNotFoundError(f"llama-server ausente: {args.server_bin}")
-0295 |     if measure is None:
-0296 |         raise RuntimeError("p2_meter.measure indisponível; prepare o cliente HTTPX local")
-0297 |     if args.require_gpu and not shutil.which("nvidia-smi"):
-0298 |         raise RuntimeError("nvidia-smi ausente e REQUIRE_GPU=1")
-0299 |     nvidia_info = []
-0300 |     if shutil.which("nvidia-smi"):
-0301 |         query = subprocess.run(["nvidia-smi", "--query-gpu=index,name,driver_version,clocks.current.graphics,clocks.current.memory",
-0302 |                                "--format=csv,noheader,nounits"], text=True, capture_output=True, timeout=10)
-0303 |         if query.returncode == 0:
-0304 |             for fields in csv.reader(query.stdout.splitlines(), skipinitialspace=True):
-0305 |                 if len(fields) >= 5:
-0306 |                     nvidia_info.append({"index": int(fields[0]), "name": fields[1], "driver_version": fields[2],
-0307 |                                         "graphics_clock_mhz": fields[3], "memory_clock_mhz": fields[4]})
-0308 |     if args.require_gpu:
-0309 |         if not nvidia_info:
-0310 |             raise RuntimeError("nvidia-smi não retornou GPU utilizável")
-0311 |         gpu_ids = {item["index"] for item in nvidia_info}
-0312 |         if args.gpu_index is None:
-0313 |             if len(gpu_ids) != 1:
-0314 |                 raise RuntimeError("mais de uma GPU NVIDIA disponível; selecione P2_GPU_INDEX explicitamente")
-0315 |             args.gpu_index = next(iter(gpu_ids))
-0316 |         if args.gpu_index not in gpu_ids:
-0317 |             raise RuntimeError(f"GPU selecionada {args.gpu_index} não está em nvidia-smi: {sorted(gpu_ids)}")
-0318 |     controlled = {"-m", "--model", "--ctx-size", "-c", "--n-gpu-layers", "-ngl", "--parallel",
-0319 |                   "-t", "--threads", "-b", "--batch-size", "-ub", "--ubatch-size", "--flash-attn",
-0320 |                   "--alias", "--host", "--port"}
-0321 |     conflicts = [flag for flag in args.server_extra if flag in controlled]
-0322 |     if conflicts:
-0323 |         raise ValueError(f"--server-extra não pode substituir opções controladas da campanha: {conflicts}")
-0324 |     parsed = urlsplit(args.url)
-0325 |     if parsed.scheme != "http" or parsed.hostname != args.host or parsed.port != args.port or parsed.path not in ("", "/"):
-0326 |         raise ValueError("--url deve corresponder ao host/porta locais lançados e não conter path")
-0327 |     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-0328 |         probe.settimeout(.3)
-0329 |         if probe.connect_ex((args.host, args.port)) == 0:
-0330 |             raise RuntimeError(f"porta {args.host}:{args.port} já está atendendo; recusando medir servidor alheio")
-0331 |     digest = hashlib.sha256()
-0332 |     with args.model_path.open("rb") as model_file:
-0333 |         for chunk in iter(lambda: model_file.read(8 * 1024 * 1024), b""):
-0334 |             digest.update(chunk)
-0335 |     gguf_block_count = read_gguf_block_count(args.model_path)
-0336 |     if args.total_layers is not None and args.total_layers != gguf_block_count:
-0337 |         raise ValueError(f"--total-layers={args.total_layers} diverge do GGUF block_count={gguf_block_count}")
-0338 |     block_count = gguf_block_count
-0339 |     binary = shutil.which(args.server_bin) or args.server_bin
-0340 |     binary_digest = hashlib.sha256()
-0341 |     with Path(binary).open("rb") as executable:
-0342 |         for chunk in iter(lambda: executable.read(1024 * 1024), b""):
-0343 |             binary_digest.update(chunk)
-0344 |     try:
-0345 |         version_result = subprocess.run([binary, "--version"], text=True, capture_output=True, timeout=10)
-0346 |         version_text = "\n".join((version_result.stdout, version_result.stderr)).strip()
-0347 |         match = __import__("re").search(r"(?im)^version:\s*(.+)$", version_text)
-0348 |         version = match.group(1).strip() if match else (version_text.splitlines()[0] if version_text else None)
-0349 |     except (OSError, subprocess.SubprocessError):
-0350 |         version = None
-0351 |     affinity_count = affinity_cpu_count()
-0352 |     quota_cores = cgroup_cpu_quota_cores()
-0353 |     equipment = {"platform": platform.platform(), "cpu_model": platform.processor() or None,
-0354 |                  "logical_cpu_count": os.cpu_count(), "allowed_cpu_ids": None,
-0355 |                  "cpu_affinity_method": None, "cgroup_cpu_quota_cores": quota_cores,
-0356 |                  "gpu": None}
-0357 |     try:
-0358 |         if hasattr(os, "sched_getaffinity"):
-0359 |             equipment["allowed_cpu_ids"] = sorted(os.sched_getaffinity(0))
-0360 |             equipment["cpu_affinity_method"] = "os.sched_getaffinity"
-0361 |         else:
-0362 |             import psutil
-0363 |             try:
-0364 |                 equipment["allowed_cpu_ids"] = psutil.Process().cpu_affinity()
-0365 |                 equipment["cpu_affinity_method"] = "psutil.Process.cpu_affinity"
-0366 |             except (OSError, AttributeError, NotImplementedError):
-0367 |                 equipment["allowed_cpu_ids"] = list(range(os.cpu_count() or 0))
-0368 |                 equipment["cpu_affinity_method"] = "all visible CPUs; OS did not expose process affinity"
-0369 |     except (OSError, AttributeError, ImportError, NotImplementedError):
-0370 |         equipment["cpu_affinity_method"] = "unavailable"
-0371 |     if platform.system() == "Darwin":
-0372 |         try:
-0373 |             report = subprocess.run(["system_profiler", "-json", "SPHardwareDataType", "SPDisplaysDataType"],
-0374 |                                     text=True, capture_output=True, timeout=20, check=True)
-0375 |             info = json.loads(report.stdout)
-0376 |             hardware = (info.get("SPHardwareDataType") or [{}])[0]
-0377 |             displays = info.get("SPDisplaysDataType") or []
-0378 |             equipment["hardware"] = {key: hardware.get(key) for key in
-0379 |                                       ("machine_name", "machine_model", "chip_type", "physical_memory")
-0380 |                                       if hardware.get(key) is not None}
-0381 |             equipment["gpu"] = [{key: display.get(key) for key in
-0382 |                                   ("sppci_model", "spdisplays_vendor", "spdisplays_vram")
-0383 |                                   if display.get(key) is not None} for display in displays]
-0384 |         except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
-0385 |             equipment["hardware_capture_error"] = "system_profiler unavailable or timed out"
-0386 |     elif shutil.which("nvidia-smi"):
-0387 |         try:
-0388 |             raw = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version,clocks.current.graphics,clocks.current.memory",
-0389 |                                   "--format=csv,noheader,nounits"], text=True, capture_output=True, timeout=10, check=True)
-0390 |             equipment["gpu"] = nvidia_info
-0391 |         except (OSError, subprocess.SubprocessError):
-0392 |             equipment["gpu_capture_error"] = "nvidia-smi query failed"
-0393 |     equipment["profilers"] = {name: shutil.which(name) for name in ("nsys", "ncu", "nvprof", "powermetrics")}
-0394 |     equipment["selected_gpu_index"] = args.gpu_index
-0395 |     equipment["allowed_cpu_count"] = (len(equipment["allowed_cpu_ids"])
-0396 |                                        if equipment["allowed_cpu_ids"] is not None else None)
-0397 |     equipment["effective_cpu_count_for_benchmark"] = effective_cpu_count(
-0398 |         equipment["allowed_cpu_count"] or affinity_count, quota_cores)
-0399 |     return {"host": platform.node(), "platform": platform.platform(), "cpu_count": os.cpu_count(),
-0400 |             "model_path": str(args.model_path), "model_bytes": args.model_path.stat().st_size,
-0401 |             "model_sha256": digest.hexdigest(), "model_block_count": block_count,
-0402 |             "server_bin": binary, "server_binary_sha256": binary_digest.hexdigest(), "server_version": version,
-0403 |             "nvidia_smi": shutil.which("nvidia-smi"), "url": args.url,
-0404 |             "equipment": equipment, "require_gpu": args.require_gpu, "selected_gpu_index": args.gpu_index,
-0405 |             "request_concurrency": 1,
-0406 |             "preflight_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-0407 |
-0408 |
-0409 | def run_request(args, telemetry, url, model, prompt, n_prompt, max_tokens, phase, cfg, index):
-0410 |     messages = [{"role": "user", "content": prompt}]
-0411 |     metadata = {"phase": phase, "config": cfg, "request_index": index, "content_tokens": n_prompt,
-0412 |                 "max_tokens": max_tokens, "one_request_at_a_time": True}
-0413 |     try:
-0414 |         with telemetry.sample(phase, metadata):
-0415 |             row = measure(url, model, messages, max_tokens, request_id=f"{phase}-{index}")
-0416 |     except Exception as exc:
-0417 |         row = {"valid": False, "error": f"{type(exc).__name__}: {exc}", "prompt_tokens": None,
-0418 |                "completion_tokens": None, "ttft_s": None, "e2e_s": None,
-0419 |                "decode_tokens_s": None, "effective_tokens_s": None}
-0420 |     row.update(metadata)
-0421 |     row["prompt_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
-0422 |     row["content_token_count"] = n_prompt
-0423 |     row["prompt_token_delta_template_usage"] = (row.get("prompt_tokens") - n_prompt
-0424 |                                                   if isinstance(row.get("prompt_tokens"), int) else None)
-0425 |     return row
-0426 |
-0427 |
-0428 | def run_batch(args, telemetry, url, model, prompts, max_tokens, phase, cfg, start_index, block_metadata):
-0429 |     """Measure a fixed three-context block with serial HTTPX requests."""
-0430 |     ordered = []
-0431 |     for position, (prompt, n_prompt) in enumerate(prompts):
-0432 |         context = dict(block_metadata)
-0433 |         context.update({"phase": phase, "config": cfg, "context_bucket": n_prompt,
-0434 |                         "content_tokens": n_prompt, "one_request_at_a_time": True})
-0435 |         row = run_request(args, telemetry, url, model, prompt, n_prompt, max_tokens,
-0436 |                           phase, cfg, start_index + position + 1)
-0437 |         row.update(context)
-0438 |         ordered.append(row)
-0439 |     return ordered
-0440 |
-0441 |
-0442 | def collect_diagnostics(args, telemetry, prompts, cfg, metadata, start_index):
-0443 |     rows = [run_request(args, telemetry, args.url, args.model_alias, prompts[128], 128,
-0444 |                         16, "first_response", cfg, start_index)]
-0445 |     for n in (128, 1024, 4096):
-0446 |         rows.append(run_request(args, telemetry, args.url, args.model_alias, prompts[n], n,
-0447 |                                 16, "warmup", cfg, start_index + len(rows)))
-0448 |     for row in rows:
-0449 |         row.update(metadata)
-0450 |     return rows
-0451 |
-0452 |
-0453 | def start_server(args, cfg, log_path):
-0454 |     log = log_path.open("ab")
-0455 |     log.write(("P2_EFFECTIVE_THREADS " + json.dumps(
-0456 |         {"threads_generation": cfg["threads"], "threads_batch": cfg["threads"],
-0457 |          "cgroup_cpu_quota_cores": cgroup_cpu_quota_cores()}, sort_keys=True) + "\n").encode())
-0458 |     log.flush()
-0459 |     env = os.environ.copy()
-0460 |     if args.require_gpu and args.gpu_index is not None:
-0461 |         env["CUDA_VISIBLE_DEVICES"] = str(args.gpu_index)
-0462 |     proc = subprocess.Popen(server_args(args, cfg), stdout=log, stderr=subprocess.STDOUT,
-0463 |                             start_new_session=True, env=env)
-0464 |     return proc, log
-0465 |
-0466 |
-0467 | def stop_server(proc, log):
-0468 |     if proc.poll() is None:
-0469 |         proc.terminate()
-0470 |         try:
-0471 |             proc.wait(timeout=25)
-0472 |         except subprocess.TimeoutExpired:
-0473 |             proc.kill()
-0474 |             proc.wait(timeout=5)
-0475 |     log.close()
-0476 |
-0477 |
-0478 | def execute(args):
-0479 |     if not args.smoke and not args.require_gpu:
-0480 |         raise ValueError("campanha formal exige GPU NVIDIA verificada; use --smoke para validação técnica local")
-0481 |     args.output.mkdir(parents=True, exist_ok=True)
-0482 |     pre = check_preflight(args)
-0483 |     base = baseline(args)
-0484 |     tuning_block_count = 1 if args.smoke else 3
-0485 |     confirmation_block_count = 2 if args.smoke else 10
-0486 |     max_tokens = 16 if args.smoke else args.max_tokens
-0487 |     manifest = {"schema_version": 1, "campaign": "p2-llama-local",
-0488 |                 "campaign_type": "technical-smoke-validation-only" if args.smoke else "formal-p2",
-0489 |                 "complete": False, "measurement_client": "p2_meter.measure HTTPX per request",
-0490 |                 "preflight": pre,
-0491 |                 "protocol": {"context_tokens": [128, 1024, 4096], "max_new_tokens": max_tokens,
-0492 |                              "server_context": args.context, "startup_warmup_separate": True,
-0493 |                              "tuning_blocks": tuning_block_count, "confirmation_blocks": confirmation_block_count,
-0494 |                              "confirmation_order": "AB/BA balanced; A/B prompts disjoint from tuning",
-0495 |                              "one_request_at_a_time": True, "target_ttft_s_at_1024": 1.0,
-0496 |                              "target_decode_tokens_s": 20.0, "prompt_content_token_counts": [128, 1024, 4096],
-0497 |                              "measurement_client": "HTTPX SSE; serial one request per call",
-0498 |                              "reduced_smoke": args.smoke, "academic_result": not args.smoke},
-0499 |                 "baseline_config": base, "factorial_grid": []}
-0500 |     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-0501 |
-0502 |     tuning_rows, confirmation_rows, diagnostic_rows, startup_rows = [], [], [], []
-0503 |     with Telemetry(args.output, args.telemetry_interval, args.gpu_index) as telemetry:
-0504 |         # Start baseline once; tokenizer calibration must happen with the local
-0505 |         # model server alive. All tuning and confirmation prompts are made here.
-0506 |         proc, log = start_server(args, base, args.output / "llama-server-startup.log")
-0507 |         try:
-0508 |             start_and_wait(args.url, proc, args.startup_timeout, telemetry,
-0509 |                            {"phase": "baseline_startup", "config": base}, startup_rows,
-0510 |                            args.output / "startup.jsonl", log_path=args.output / "llama-server-startup.log",
-0511 |                            require_gpu=args.require_gpu, model_block_count=pre["model_block_count"])
-0512 |             prompts = {n: make_prompt(args.url, n, PROMPT_SEEDS[(n // 128) % len(PROMPT_SEEDS)])
-0513 |                        for n in (128, 1024, 4096)}
-0514 |             confirmation_prompts = []
-0515 |             for i in range(10):
-0516 |                 block = {n: make_prompt(args.url, n, PROMPT_SEEDS[i % len(PROMPT_SEEDS)] +
-0517 |                                         f" Experimento de confirmação {i + 1}, contexto {n}: ")
-0518 |                          for n in (128, 1024, 4096)}
-0519 |                 confirmation_prompts.append(block)
-0520 |             demo_prompt = make_prompt(args.url, 1024,
-0521 |                                       "Demonstração ao vivo, mesma pergunta para baseline e configuração escolhida. ")
-0522 |             manifest["prompt_hashes"] = {str(n): hashlib.sha256(p.encode()).hexdigest() for n, p in prompts.items()}
-0523 |             manifest["confirmation_prompt_hashes"] = [
-0524 |                 {str(n): hashlib.sha256(p.encode()).hexdigest() for n, p in block.items()}
-0525 |                 for block in confirmation_prompts]
-0526 |             manifest["demo_prompt_sha256"] = hashlib.sha256(demo_prompt.encode()).hexdigest()
-0527 |             manifest["launch"] = {"host": args.host, "port": args.port, "context": args.context,
-0528 |                                    "server_bin": shutil.which(args.server_bin) or args.server_bin,
-0529 |                                    "model_path": str(args.model_path), "model_alias": args.model_alias,
-0530 |                                    "server_extra": args.server_extra,
-0531 |                                    "startup_timeout": args.startup_timeout,
-0532 |                                    "require_gpu": args.require_gpu,
-0533 |                                    "selected_gpu_index": args.gpu_index}
-0534 |             (args.output / "prompts.json").write_text(json.dumps({
-0535 |                 "tuning": {str(n): p for n, p in prompts.items()},
-0536 |                 "confirmation": [{str(n): p for n, p in block.items()} for block in confirmation_prompts],
-0537 |                 "demo": demo_prompt}, ensure_ascii=False), encoding="utf-8")
-0538 |             (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-0539 |             warmups = []
-0540 |             first_response = run_request(args, telemetry, args.url, args.model_alias, prompts[128], 128,
-0541 |                                          16, "first_response", base, 0)
-0542 |             if not first_response.get("valid"):
-0543 |                 write_jsonl(args.output / "first-response.jsonl", [first_response])
-0544 |                 raise RuntimeError(f"baseline first response invalid: {first_response.get('error')}")
-0545 |             write_jsonl(args.output / "first-response.jsonl", [first_response])
-0546 |             warmups = [run_request(args, telemetry, args.url, args.model_alias, prompts[n], n,
-0547 |                                    16, "warmup", base, n) for n in (128, 1024, 4096)]
-0548 |             write_jsonl(args.output / "warmup.jsonl", warmups)
-0549 |             if not all(row.get("valid") for row in warmups):
-0550 |                 raise RuntimeError("baseline warmup request invalid; consult warmup.jsonl")
-0551 |         finally:
-0552 |             stop_server(proc, log)
-0553 |
-0554 |         # For each factor, compare current vs. candidates in three paired blocks
-0555 |         # with AB/BA/AB order; select by medians, then carry the winner forward.
-0556 |         grid = candidates(args, base)
-0557 |         manifest["factorial_grid"] = [{"factor": k, **v} for k, v in grid]
-0558 |         rng = random.Random(args.seed)
-0559 |         current = dict(base)
-0560 |         grouped = {}
-0561 |         for factor, cfg in grid:
-0562 |             grouped.setdefault(factor, []).append(cfg)
-0563 |         for factor, base_cfgs in grouped.items():
-0564 |             factor_values = list(dict.fromkeys(cfg[factor] for cfg in base_cfgs))
-0565 |             candidates_now = []
-0566 |             for value in factor_values:
-0567 |                 candidate = dict(current)
-0568 |                 candidate[factor] = value
-0569 |                 if candidate != current and candidate not in candidates_now:
-0570 |                     candidates_now.append(candidate)
-0571 |             choices = [current] + candidates_now
-0572 |             factor_rows = []
-0573 |             for block in range(1, tuning_block_count + 1):
-0574 |                 block_choices = list(enumerate(choices))
-0575 |                 if block % 2 == 0:
-0576 |                     block_choices.reverse()
-0577 |                 for choice_index, cfg in block_choices:
-0578 |                     config_id = "current" if choice_index == 0 else f"{factor}-{choice_index}"
-0579 |                     proc, log = start_server(args, cfg, args.output / f"server-tuning-{factor}-b{block}-{config_id}.log")
-0580 |                     try:
-0581 |                         start_and_wait(args.url, proc, args.startup_timeout, telemetry,
-0582 |                                        {"phase": "tuning_startup", "block": block,
-0583 |                                         "factor": factor, "config": cfg}, startup_rows,
-0584 |                                        args.output / "startup.jsonl", log_path=args.output / f"server-tuning-{factor}-b{block}-{config_id}.log",
-0585 |                                        require_gpu=args.require_gpu, model_block_count=pre["model_block_count"])
-0586 |                         diagnostics = collect_diagnostics(args, telemetry, prompts, cfg,
-0587 |                                                           {"block": block, "factor": factor,
-0588 |                                                            "config_id": config_id,
-0589 |                                                            "condition": "current" if choice_index == 0 else "candidate"},
-0590 |                                                           len(diagnostic_rows) + 1)
-0591 |                         diagnostic_rows.extend(diagnostics)
-0592 |                         write_jsonl(args.output / "diagnostics.jsonl", diagnostic_rows)
-0593 |                         if not all(row.get("valid") for row in diagnostics):
-0594 |                             raise RuntimeError("first response/warmup diagnostic invalid")
-0595 |                         measured = run_batch(args, telemetry, args.url, args.model_alias,
-0596 |                                              [(prompts[n], n) for n in (128, 1024, 4096)],
-0597 |                                              max_tokens, "tuning", cfg, len(tuning_rows),
-0598 |                                              {"block": block, "factor": factor, "config_id": config_id,
-0599 |                                               "condition": "current" if choice_index == 0 else "candidate"})
-0600 |                         for row in measured:
-0601 |                             tuning_rows.append(row)
-0602 |                             factor_rows.append(row)
-0603 |                         write_jsonl(args.output / "tuning.jsonl", tuning_rows)
-0604 |                         if choice_index == 0 and not all(row.get("valid") for row in measured):
-0605 |                             raise RuntimeError("current tuning batch invalid")
-0606 |                     except Exception as exc:
-0607 |                         if choice_index == 0:
-0608 |                             raise
-0609 |                         for n in (128, 1024, 4096):
-0610 |                             row = {"valid": False, "error": f"{type(exc).__name__}: {exc}",
-0611 |                                    "prompt_tokens": None, "completion_tokens": None,
-0612 |                                    "ttft_s": None, "decode_tokens_s": None, "effective_tokens_s": None,
-0613 |                                    "config": cfg, "block": block, "factor": factor,
-0614 |                                    "config_id": config_id, "condition": "candidate", "context_bucket": n}
-0615 |                             tuning_rows.append(row)
-0616 |                             factor_rows.append(row)
-0617 |                             write_jsonl(args.output / "tuning.jsonl", tuning_rows)
-0618 |                     finally:
-0619 |                         stop_server(proc, log)
-0620 |             current = choose_factor(factor_rows, factor, current, candidates_now,
-0621 |                                     min_repetitions=1 if args.smoke else 3)
-0622 |         write_jsonl(args.output / "tuning.jsonl", tuning_rows)
-0623 |         winner = current
-0624 |         manifest["selected_config"] = winner
-0625 |         (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-0626 |
-0627 |         # Confirmation: ten disjoint prompt blocks, each with all three lengths;
-0628 |         # A/B reuse the same prompt within a pair, and block order is balanced.
-0629 |         for block in range(1, confirmation_block_count + 1):
-0630 |             order = [("A", base), ("B", winner)] if block % 2 else [("B", winner), ("A", base)]
-0631 |             for position, (condition, cfg) in enumerate(order):
-0632 |                 proc, log = start_server(args, cfg, args.output / f"server-confirm-b{block}-{condition}.log")
-0633 |                 try:
-0634 |                     start_and_wait(args.url, proc, args.startup_timeout, telemetry,
-0635 |                                    {"phase": "confirmation_startup", "block": block,
-0636 |                                     "condition": condition, "config": cfg}, startup_rows,
-0637 |                                    args.output / f"server-confirm-b{block}-{condition}.log",
-0638 |                                    require_gpu=args.require_gpu, model_block_count=pre["model_block_count"])
-0639 |                     diagnostics = collect_diagnostics(args, telemetry,
-0640 |                                                       confirmation_prompts[block - 1], cfg,
-0641 |                                                       {"block": block, "condition": condition,
-0642 |                                                        "order": position + 1},
-0643 |                                                       len(diagnostic_rows) + 1)
-0644 |                     diagnostic_rows.extend(diagnostics)
-0645 |                     write_jsonl(args.output / "diagnostics.jsonl", diagnostic_rows)
-0646 |                     if not all(row.get("valid") for row in diagnostics):
-0647 |                         raise RuntimeError(f"{condition} first response/warmup invalid in confirmation block {block}")
-0648 |                     prompts_for_batch = [(confirmation_prompts[block - 1][n], n) for n in (128, 1024, 4096)]
-0649 |                     hashes = manifest.setdefault("confirmation_pair_hashes", {})
-0650 |                     for prompt, n in prompts_for_batch:
-0651 |                         key = f"confirm-{block:02d}-{n}"
-0652 |                         digest = hashlib.sha256(prompt.encode()).hexdigest()
-0653 |                         if key in hashes and hashes[key] != digest:
-0654 |                             raise RuntimeError(f"A/B prompt mismatch: {key}")
-0655 |                         hashes[key] = digest
-0656 |                     measured = run_batch(args, telemetry, args.url, args.model_alias,
-0657 |                                          prompts_for_batch, max_tokens, "confirmation", cfg,
-0658 |                                          len(confirmation_rows),
-0659 |                                          {"block": block, "condition": condition, "order": position + 1})
-0660 |                     for row in measured:
-0661 |                         n = row["context_bucket"]
-0662 |                         row.update({"block": block, "condition": condition, "order": position + 1,
-0663 |                                     "context_bucket": n, "pair_id": f"confirm-{block:02d}-{n}"})
-0664 |                         confirmation_rows.append(row)
-0665 |                     write_jsonl(args.output / "confirmation.jsonl", confirmation_rows)
-0666 |                     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-0667 |                 finally:
-0668 |                     stop_server(proc, log)
-0669 |         write_jsonl(args.output / "confirmation.jsonl", confirmation_rows)
-0670 |     expected_confirmation_requests = confirmation_block_count * 3 * 2
-0671 |     if len(confirmation_rows) != expected_confirmation_requests or not all(r.get("valid") for r in confirmation_rows):
-0672 |         raise RuntimeError("confirmation incomplete/invalid; campaign retained with complete=false")
-0673 |     confirm_index = {(row.get("pair_id"), row.get("context_bucket"), row.get("condition")): row
-0674 |                      for row in confirmation_rows}
-0675 |     for block in range(1, confirmation_block_count + 1):
-0676 |         for context in (128, 1024, 4096):
-0677 |             pair_id = f"confirm-{block:02d}-{context}"
-0678 |             a = confirm_index[(pair_id, context, "A")]
-0679 |             b = confirm_index[(pair_id, context, "B")]
-0680 |             if (not isinstance(a.get("prompt_tokens"), int) or a["prompt_tokens"] <= 0
-0681 |                     or a.get("prompt_tokens") != b.get("prompt_tokens")
-0682 |                     or a.get("prompt_sha256") != b.get("prompt_sha256")):
-0683 |                 raise RuntimeError(f"confirmation A/B prompt mismatch or missing usage: {pair_id}")
-0684 |     manifest["complete"] = True
-0685 |     manifest["completed_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-0686 |     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
-0687 |     make_demo(args.output)
-0688 |     return args.output
-0689 |
-0690 |
-0691 | def median(values):
-0692 |     values = sorted(values)
-0693 |     if not values:
-0694 |         return None
-0695 |     n = len(values)
-0696 |     return values[n // 2] if n % 2 else (values[n // 2 - 1] + values[n // 2]) / 2
+0286 | def write_jsonl(path, rows):
+0287 |     with path.open("w", encoding="utf-8") as f:
+0288 |         for row in rows:
+0289 |             f.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+0290 |
+0291 |
+0292 | def check_preflight(args):
+0293 |     if args.output.exists() and any(args.output.iterdir()):
+0294 |         raise FileExistsError(f"refusing to overwrite non-empty campaign directory: {args.output}")
+0295 |     if not args.model_path.is_file():
+0296 |         raise FileNotFoundError(f"modelo local não encontrado: {args.model_path}; preflight não baixa pesos")
+0297 |     if not os.access(args.model_path, os.R_OK):
+0298 |         raise PermissionError(f"modelo sem permissão de leitura: {args.model_path}")
+0299 |     if not shutil.which(args.server_bin) and not Path(args.server_bin).is_file():
+0300 |         raise FileNotFoundError(f"llama-server ausente: {args.server_bin}")
+0301 |     if measure is None:
+0302 |         raise RuntimeError("p2_meter.measure indisponível; prepare o cliente HTTPX local")
+0303 |     if args.require_gpu and not shutil.which("nvidia-smi"):
+0304 |         raise RuntimeError("nvidia-smi ausente e REQUIRE_GPU=1")
+0305 |     nvidia_info = []
+0306 |     if shutil.which("nvidia-smi"):
+0307 |         query = subprocess.run(["nvidia-smi", "--query-gpu=index,name,driver_version,clocks.current.graphics,clocks.current.memory",
+0308 |                                "--format=csv,noheader,nounits"], text=True, capture_output=True, timeout=10)
+0309 |         if query.returncode == 0:
+0310 |             for fields in csv.reader(query.stdout.splitlines(), skipinitialspace=True):
+0311 |                 if len(fields) >= 5:
+0312 |                     nvidia_info.append({"index": int(fields[0]), "name": fields[1], "driver_version": fields[2],
+0313 |                                         "graphics_clock_mhz": fields[3], "memory_clock_mhz": fields[4]})
+0314 |     if args.require_gpu:
+0315 |         if not nvidia_info:
+0316 |             raise RuntimeError("nvidia-smi não retornou GPU utilizável")
+0317 |         gpu_ids = {item["index"] for item in nvidia_info}
+0318 |         if args.gpu_index is None:
+0319 |             if len(gpu_ids) != 1:
+0320 |                 raise RuntimeError("mais de uma GPU NVIDIA disponível; selecione P2_GPU_INDEX explicitamente")
+0321 |             args.gpu_index = next(iter(gpu_ids))
+0322 |         if args.gpu_index not in gpu_ids:
+0323 |             raise RuntimeError(f"GPU selecionada {args.gpu_index} não está em nvidia-smi: {sorted(gpu_ids)}")
+0324 |     controlled = {"-m", "--model", "--ctx-size", "-c", "--n-gpu-layers", "-ngl", "--parallel",
+0325 |                   "-t", "--threads", "-b", "--batch-size", "-ub", "--ubatch-size", "--flash-attn",
+0326 |                   "--alias", "--host", "--port", "--device", "-dev", "-lv", "--verbosity",
+0327 |                   "--log-verbosity"}
+0328 |     conflicts = [flag for flag in args.server_extra if flag in controlled]
+0329 |     if conflicts:
+0330 |         raise ValueError(f"--server-extra não pode substituir opções controladas da campanha: {conflicts}")
+0331 |     parsed = urlsplit(args.url)
+0332 |     if parsed.scheme != "http" or parsed.hostname != args.host or parsed.port != args.port or parsed.path not in ("", "/"):
+0333 |         raise ValueError("--url deve corresponder ao host/porta locais lançados e não conter path")
+0334 |     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+0335 |         probe.settimeout(.3)
+0336 |         if probe.connect_ex((args.host, args.port)) == 0:
+0337 |             raise RuntimeError(f"porta {args.host}:{args.port} já está atendendo; recusando medir servidor alheio")
+0338 |     digest = hashlib.sha256()
+0339 |     with args.model_path.open("rb") as model_file:
+0340 |         for chunk in iter(lambda: model_file.read(8 * 1024 * 1024), b""):
+0341 |             digest.update(chunk)
+0342 |     gguf_block_count = read_gguf_block_count(args.model_path)
+0343 |     if args.total_layers is not None and args.total_layers != gguf_block_count:
+0344 |         raise ValueError(f"--total-layers={args.total_layers} diverge do GGUF block_count={gguf_block_count}")
+0345 |     block_count = gguf_block_count
+0346 |     binary = shutil.which(args.server_bin) or args.server_bin
+0347 |     binary_digest = hashlib.sha256()
+0348 |     with Path(binary).open("rb") as executable:
+0349 |         for chunk in iter(lambda: executable.read(1024 * 1024), b""):
+0350 |             binary_digest.update(chunk)
+0351 |     try:
+0352 |         version_result = subprocess.run([binary, "--version"], text=True, capture_output=True, timeout=10)
+0353 |         version_text = "\n".join((version_result.stdout, version_result.stderr)).strip()
+0354 |         match = __import__("re").search(r"(?im)^version:\s*(.+)$", version_text)
+0355 |         version = match.group(1).strip() if match else (version_text.splitlines()[0] if version_text else None)
+0356 |     except (OSError, subprocess.SubprocessError):
+0357 |         version = None
+0358 |     affinity_count = affinity_cpu_count()
+0359 |     quota_cores = cgroup_cpu_quota_cores()
+0360 |     equipment = {"platform": platform.platform(), "cpu_model": platform.processor() or None,
+0361 |                  "logical_cpu_count": os.cpu_count(), "allowed_cpu_ids": None,
+0362 |                  "cpu_affinity_method": None, "cgroup_cpu_quota_cores": quota_cores,
+0363 |                  "gpu": None}
+0364 |     try:
+0365 |         if hasattr(os, "sched_getaffinity"):
+0366 |             equipment["allowed_cpu_ids"] = sorted(os.sched_getaffinity(0))
+0367 |             equipment["cpu_affinity_method"] = "os.sched_getaffinity"
+0368 |         else:
+0369 |             import psutil
+0370 |             try:
+0371 |                 equipment["allowed_cpu_ids"] = psutil.Process().cpu_affinity()
+0372 |                 equipment["cpu_affinity_method"] = "psutil.Process.cpu_affinity"
+0373 |             except (OSError, AttributeError, NotImplementedError):
+0374 |                 equipment["allowed_cpu_ids"] = list(range(os.cpu_count() or 0))
+0375 |                 equipment["cpu_affinity_method"] = "all visible CPUs; OS did not expose process affinity"
+0376 |     except (OSError, AttributeError, ImportError, NotImplementedError):
+0377 |         equipment["cpu_affinity_method"] = "unavailable"
+0378 |     if platform.system() == "Darwin":
+0379 |         try:
+0380 |             report = subprocess.run(["system_profiler", "-json", "SPHardwareDataType", "SPDisplaysDataType"],
+0381 |                                     text=True, capture_output=True, timeout=20, check=True)
+0382 |             info = json.loads(report.stdout)
+0383 |             hardware = (info.get("SPHardwareDataType") or [{}])[0]
+0384 |             displays = info.get("SPDisplaysDataType") or []
+0385 |             equipment["hardware"] = {key: hardware.get(key) for key in
+0386 |                                       ("machine_name", "machine_model", "chip_type", "physical_memory")
+0387 |                                       if hardware.get(key) is not None}
+0388 |             equipment["gpu"] = [{key: display.get(key) for key in
+0389 |                                   ("sppci_model", "spdisplays_vendor", "spdisplays_vram")
+0390 |                                   if display.get(key) is not None} for display in displays]
+0391 |         except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+0392 |             equipment["hardware_capture_error"] = "system_profiler unavailable or timed out"
+0393 |     elif shutil.which("nvidia-smi"):
+0394 |         try:
+0395 |             raw = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version,clocks.current.graphics,clocks.current.memory",
+0396 |                                   "--format=csv,noheader,nounits"], text=True, capture_output=True, timeout=10, check=True)
+0397 |             equipment["gpu"] = nvidia_info
+0398 |         except (OSError, subprocess.SubprocessError):
+0399 |             equipment["gpu_capture_error"] = "nvidia-smi query failed"
+0400 |     equipment["profilers"] = {name: shutil.which(name) for name in ("nsys", "ncu", "nvprof", "powermetrics")}
+0401 |     equipment["selected_gpu_index"] = args.gpu_index
+0402 |     equipment["allowed_cpu_count"] = (len(equipment["allowed_cpu_ids"])
+0403 |                                        if equipment["allowed_cpu_ids"] is not None else None)
+0404 |     equipment["effective_cpu_count_for_benchmark"] = effective_cpu_count(
+0405 |         equipment["allowed_cpu_count"] or affinity_count, quota_cores)
+0406 |     return {"host": platform.node(), "platform": platform.platform(), "cpu_count": os.cpu_count(),
+0407 |             "model_path": str(args.model_path), "model_bytes": args.model_path.stat().st_size,
+0408 |             "model_sha256": digest.hexdigest(), "model_block_count": block_count,
+0409 |             "server_bin": binary, "server_binary_sha256": binary_digest.hexdigest(), "server_version": version,
+0410 |             "nvidia_smi": shutil.which("nvidia-smi"), "url": args.url,
+0411 |             "equipment": equipment, "require_gpu": args.require_gpu, "selected_gpu_index": args.gpu_index,
+0412 |             "request_concurrency": 1,
+0413 |             "preflight_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+0414 |
+0415 |
+0416 | def run_request(args, telemetry, url, model, prompt, n_prompt, max_tokens, phase, cfg, index):
+0417 |     messages = [{"role": "user", "content": prompt}]
+0418 |     metadata = {"phase": phase, "config": cfg, "request_index": index, "content_tokens": n_prompt,
+0419 |                 "max_tokens": max_tokens, "one_request_at_a_time": True}
+0420 |     try:
+0421 |         with telemetry.sample(phase, metadata):
+0422 |             row = measure(url, model, messages, max_tokens, request_id=f"{phase}-{index}")
+0423 |     except Exception as exc:
+0424 |         row = {"valid": False, "error": f"{type(exc).__name__}: {exc}", "prompt_tokens": None,
+0425 |                "completion_tokens": None, "ttft_s": None, "e2e_s": None,
+0426 |                "decode_tokens_s": None, "effective_tokens_s": None}
+0427 |     row.update(metadata)
+0428 |     row["prompt_sha256"] = hashlib.sha256(prompt.encode()).hexdigest()
+0429 |     row["content_token_count"] = n_prompt
+0430 |     row["prompt_token_delta_template_usage"] = (row.get("prompt_tokens") - n_prompt
+0431 |                                                   if isinstance(row.get("prompt_tokens"), int) else None)
+0432 |     return row
+0433 |
+0434 |
+0435 | def run_batch(args, telemetry, url, model, prompts, max_tokens, phase, cfg, start_index, block_metadata):
+0436 |     """Measure a fixed three-context block with serial HTTPX requests."""
+0437 |     ordered = []
+0438 |     for position, (prompt, n_prompt) in enumerate(prompts):
+0439 |         context = dict(block_metadata)
+0440 |         context.update({"phase": phase, "config": cfg, "context_bucket": n_prompt,
+0441 |                         "content_tokens": n_prompt, "one_request_at_a_time": True})
+0442 |         row = run_request(args, telemetry, url, model, prompt, n_prompt, max_tokens,
+0443 |                           phase, cfg, start_index + position + 1)
+0444 |         row.update(context)
+0445 |         ordered.append(row)
+0446 |     return ordered
+0447 |
+0448 |
+0449 | def collect_diagnostics(args, telemetry, prompts, cfg, metadata, start_index):
+0450 |     rows = [run_request(args, telemetry, args.url, args.model_alias, prompts[128], 128,
+0451 |                         16, "first_response", cfg, start_index)]
+0452 |     for n in (128, 1024, 4096):
+0453 |         rows.append(run_request(args, telemetry, args.url, args.model_alias, prompts[n], n,
+0454 |                                 16, "warmup", cfg, start_index + len(rows)))
+0455 |     for row in rows:
+0456 |         row.update(metadata)
+0457 |     return rows
+0458 |
+0459 |
+0460 | def start_server(args, cfg, log_path):
+0461 |     log = log_path.open("ab")
+0462 |     log.write(("P2_EFFECTIVE_THREADS " + json.dumps(
+0463 |         {"threads_generation": cfg["threads"], "threads_batch": cfg["threads"],
+0464 |          "cgroup_cpu_quota_cores": cgroup_cpu_quota_cores()}, sort_keys=True) + "\n").encode())
+0465 |     log.flush()
+0466 |     env = os.environ.copy()
+0467 |     if args.require_gpu and args.gpu_index is not None:
+0468 |         env["CUDA_VISIBLE_DEVICES"] = str(args.gpu_index)
+0469 |     proc = subprocess.Popen(server_args(args, cfg), stdout=log, stderr=subprocess.STDOUT,
+0470 |                             start_new_session=True, env=env)
+0471 |     return proc, log
+0472 |
+0473 |
+0474 | def stop_server(proc, log):
+0475 |     if proc.poll() is None:
+0476 |         proc.terminate()
+0477 |         try:
+0478 |             proc.wait(timeout=25)
+0479 |         except subprocess.TimeoutExpired:
+0480 |             proc.kill()
+0481 |             proc.wait(timeout=5)
+0482 |     log.close()
+0483 |
+0484 |
+0485 | def execute(args):
+0486 |     if not args.smoke and not args.require_gpu:
+0487 |         raise ValueError("campanha formal exige GPU NVIDIA verificada; use --smoke para validação técnica local")
+0488 |     args.output.mkdir(parents=True, exist_ok=True)
+0489 |     pre = check_preflight(args)
+0490 |     base = baseline(args)
+0491 |     tuning_block_count = 1 if args.smoke else 3
+0492 |     confirmation_block_count = 2 if args.smoke else 10
+0493 |     max_tokens = 16 if args.smoke else args.max_tokens
+0494 |     manifest = {"schema_version": 1, "campaign": "p2-llama-local",
+0495 |                 "campaign_type": "technical-smoke-validation-only" if args.smoke else "formal-p2",
+0496 |                 "complete": False, "measurement_client": "p2_meter.measure HTTPX per request",
+0497 |                 "preflight": pre,
+0498 |                 "protocol": {"context_tokens": [128, 1024, 4096], "max_new_tokens": max_tokens,
+0499 |                              "server_context": args.context, "startup_warmup_separate": True,
+0500 |                              "tuning_blocks": tuning_block_count, "confirmation_blocks": confirmation_block_count,
+0501 |                              "confirmation_order": "AB/BA balanced; A/B prompts disjoint from tuning",
+0502 |                              "one_request_at_a_time": True, "target_ttft_s_at_1024": 1.0,
+0503 |                              "target_decode_tokens_s": 20.0, "prompt_content_token_counts": [128, 1024, 4096],
+0504 |                              "measurement_client": "HTTPX SSE; serial one request per call",
+0505 |                              "reduced_smoke": args.smoke, "academic_result": not args.smoke},
+0506 |                 "baseline_config": base, "factorial_grid": []}
+0507 |     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+0508 |
+0509 |     tuning_rows, confirmation_rows, diagnostic_rows, startup_rows = [], [], [], []
+0510 |     with Telemetry(args.output, args.telemetry_interval, args.gpu_index) as telemetry:
+0511 |         # Start baseline once; tokenizer calibration must happen with the local
+0512 |         # model server alive. All tuning and confirmation prompts are made here.
+0513 |         proc, log = start_server(args, base, args.output / "llama-server-startup.log")
+0514 |         try:
+0515 |             start_and_wait(args.url, proc, args.startup_timeout, telemetry,
+0516 |                            {"phase": "baseline_startup", "config": base}, startup_rows,
+0517 |                            args.output / "startup.jsonl", log_path=args.output / "llama-server-startup.log",
+0518 |                            require_gpu=args.require_gpu, model_block_count=pre["model_block_count"])
+0519 |             prompts = {n: make_prompt(args.url, n, PROMPT_SEEDS[(n // 128) % len(PROMPT_SEEDS)])
+0520 |                        for n in (128, 1024, 4096)}
+0521 |             confirmation_prompts = []
+0522 |             for i in range(10):
+0523 |                 block = {n: make_prompt(args.url, n, PROMPT_SEEDS[i % len(PROMPT_SEEDS)] +
+0524 |                                         f" Experimento de confirmação {i + 1}, contexto {n}: ")
+0525 |                          for n in (128, 1024, 4096)}
+0526 |                 confirmation_prompts.append(block)
+0527 |             demo_prompt = make_prompt(args.url, 1024,
+0528 |                                       "Demonstração ao vivo, mesma pergunta para baseline e configuração escolhida. ")
+0529 |             manifest["prompt_hashes"] = {str(n): hashlib.sha256(p.encode()).hexdigest() for n, p in prompts.items()}
+0530 |             manifest["confirmation_prompt_hashes"] = [
+0531 |                 {str(n): hashlib.sha256(p.encode()).hexdigest() for n, p in block.items()}
+0532 |                 for block in confirmation_prompts]
+0533 |             manifest["demo_prompt_sha256"] = hashlib.sha256(demo_prompt.encode()).hexdigest()
+0534 |             manifest["launch"] = {"host": args.host, "port": args.port, "context": args.context,
+0535 |                                    "server_bin": shutil.which(args.server_bin) or args.server_bin,
+0536 |                                    "model_path": str(args.model_path), "model_alias": args.model_alias,
+0537 |                                    "server_extra": args.server_extra,
+0538 |                                    "startup_timeout": args.startup_timeout,
+0539 |                                    "require_gpu": args.require_gpu,
+0540 |                                    "selected_gpu_index": args.gpu_index}
+0541 |             (args.output / "prompts.json").write_text(json.dumps({
+0542 |                 "tuning": {str(n): p for n, p in prompts.items()},
+0543 |                 "confirmation": [{str(n): p for n, p in block.items()} for block in confirmation_prompts],
+0544 |                 "demo": demo_prompt}, ensure_ascii=False), encoding="utf-8")
+0545 |             (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+0546 |             warmups = []
+0547 |             first_response = run_request(args, telemetry, args.url, args.model_alias, prompts[128], 128,
+0548 |                                          16, "first_response", base, 0)
+0549 |             if not first_response.get("valid"):
+0550 |                 write_jsonl(args.output / "first-response.jsonl", [first_response])
+0551 |                 raise RuntimeError(f"baseline first response invalid: {first_response.get('error')}")
+0552 |             write_jsonl(args.output / "first-response.jsonl", [first_response])
+0553 |             warmups = [run_request(args, telemetry, args.url, args.model_alias, prompts[n], n,
+0554 |                                    16, "warmup", base, n) for n in (128, 1024, 4096)]
+0555 |             write_jsonl(args.output / "warmup.jsonl", warmups)
+0556 |             if not all(row.get("valid") for row in warmups):
+0557 |                 raise RuntimeError("baseline warmup request invalid; consult warmup.jsonl")
+0558 |         finally:
+0559 |             stop_server(proc, log)
+0560 |
+0561 |         # For each factor, compare current vs. candidates in three paired blocks
+0562 |         # with AB/BA/AB order; select by medians, then carry the winner forward.
+0563 |         grid = candidates(args, base)
+0564 |         manifest["factorial_grid"] = [{"factor": k, **v} for k, v in grid]
+0565 |         rng = random.Random(args.seed)
+0566 |         current = dict(base)
+0567 |         grouped = {}
+0568 |         for factor, cfg in grid:
+0569 |             grouped.setdefault(factor, []).append(cfg)
+0570 |         for factor, base_cfgs in grouped.items():
+0571 |             factor_values = list(dict.fromkeys(cfg[factor] for cfg in base_cfgs))
+0572 |             candidates_now = []
+0573 |             for value in factor_values:
+0574 |                 candidate = dict(current)
+0575 |                 candidate[factor] = value
+0576 |                 if candidate != current and candidate not in candidates_now:
+0577 |                     candidates_now.append(candidate)
+0578 |             choices = [current] + candidates_now
+0579 |             factor_rows = []
+0580 |             for block in range(1, tuning_block_count + 1):
+0581 |                 block_choices = list(enumerate(choices))
+0582 |                 if block % 2 == 0:
+0583 |                     block_choices.reverse()
+0584 |                 for choice_index, cfg in block_choices:
+0585 |                     config_id = "current" if choice_index == 0 else f"{factor}-{choice_index}"
+0586 |                     proc, log = start_server(args, cfg, args.output / f"server-tuning-{factor}-b{block}-{config_id}.log")
+0587 |                     try:
+0588 |                         start_and_wait(args.url, proc, args.startup_timeout, telemetry,
+0589 |                                        {"phase": "tuning_startup", "block": block,
+0590 |                                         "factor": factor, "config": cfg}, startup_rows,
+0591 |                                        args.output / "startup.jsonl", log_path=args.output / f"server-tuning-{factor}-b{block}-{config_id}.log",
+0592 |                                        require_gpu=args.require_gpu, model_block_count=pre["model_block_count"])
+0593 |                         diagnostics = collect_diagnostics(args, telemetry, prompts, cfg,
+0594 |                                                           {"block": block, "factor": factor,
+0595 |                                                            "config_id": config_id,
+0596 |                                                            "condition": "current" if choice_index == 0 else "candidate"},
+0597 |                                                           len(diagnostic_rows) + 1)
+0598 |                         diagnostic_rows.extend(diagnostics)
+0599 |                         write_jsonl(args.output / "diagnostics.jsonl", diagnostic_rows)
+0600 |                         if not all(row.get("valid") for row in diagnostics):
+0601 |                             raise RuntimeError("first response/warmup diagnostic invalid")
+0602 |                         measured = run_batch(args, telemetry, args.url, args.model_alias,
+0603 |                                              [(prompts[n], n) for n in (128, 1024, 4096)],
+0604 |                                              max_tokens, "tuning", cfg, len(tuning_rows),
+0605 |                                              {"block": block, "factor": factor, "config_id": config_id,
+0606 |                                               "condition": "current" if choice_index == 0 else "candidate"})
+0607 |                         for row in measured:
+0608 |                             tuning_rows.append(row)
+0609 |                             factor_rows.append(row)
+0610 |                         write_jsonl(args.output / "tuning.jsonl", tuning_rows)
+0611 |                         if choice_index == 0 and not all(row.get("valid") for row in measured):
+0612 |                             raise RuntimeError("current tuning batch invalid")
+0613 |                     except Exception as exc:
+0614 |                         if choice_index == 0:
+0615 |                             raise
+0616 |                         for n in (128, 1024, 4096):
+0617 |                             row = {"valid": False, "error": f"{type(exc).__name__}: {exc}",
+0618 |                                    "prompt_tokens": None, "completion_tokens": None,
+0619 |                                    "ttft_s": None, "decode_tokens_s": None, "effective_tokens_s": None,
+0620 |                                    "config": cfg, "block": block, "factor": factor,
+0621 |                                    "config_id": config_id, "condition": "candidate", "context_bucket": n}
+0622 |                             tuning_rows.append(row)
+0623 |                             factor_rows.append(row)
+0624 |                             write_jsonl(args.output / "tuning.jsonl", tuning_rows)
+0625 |                     finally:
+0626 |                         stop_server(proc, log)
+0627 |             current = choose_factor(factor_rows, factor, current, candidates_now,
+0628 |                                     min_repetitions=1 if args.smoke else 3)
+0629 |         write_jsonl(args.output / "tuning.jsonl", tuning_rows)
+0630 |         winner = current
+0631 |         manifest["selected_config"] = winner
+0632 |         (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+0633 |
+0634 |         # Confirmation: ten disjoint prompt blocks, each with all three lengths;
+0635 |         # A/B reuse the same prompt within a pair, and block order is balanced.
+0636 |         for block in range(1, confirmation_block_count + 1):
+0637 |             order = [("A", base), ("B", winner)] if block % 2 else [("B", winner), ("A", base)]
+0638 |             for position, (condition, cfg) in enumerate(order):
+0639 |                 proc, log = start_server(args, cfg, args.output / f"server-confirm-b{block}-{condition}.log")
+0640 |                 try:
+0641 |                     start_and_wait(args.url, proc, args.startup_timeout, telemetry,
+0642 |                                    {"phase": "confirmation_startup", "block": block,
+0643 |                                     "condition": condition, "config": cfg}, startup_rows,
+0644 |                                    args.output / f"server-confirm-b{block}-{condition}.log",
+0645 |                                    require_gpu=args.require_gpu, model_block_count=pre["model_block_count"])
+0646 |                     diagnostics = collect_diagnostics(args, telemetry,
+0647 |                                                       confirmation_prompts[block - 1], cfg,
+0648 |                                                       {"block": block, "condition": condition,
+0649 |                                                        "order": position + 1},
+0650 |                                                       len(diagnostic_rows) + 1)
+0651 |                     diagnostic_rows.extend(diagnostics)
+0652 |                     write_jsonl(args.output / "diagnostics.jsonl", diagnostic_rows)
+0653 |                     if not all(row.get("valid") for row in diagnostics):
+0654 |                         raise RuntimeError(f"{condition} first response/warmup invalid in confirmation block {block}")
+0655 |                     prompts_for_batch = [(confirmation_prompts[block - 1][n], n) for n in (128, 1024, 4096)]
+0656 |                     hashes = manifest.setdefault("confirmation_pair_hashes", {})
+0657 |                     for prompt, n in prompts_for_batch:
+0658 |                         key = f"confirm-{block:02d}-{n}"
+0659 |                         digest = hashlib.sha256(prompt.encode()).hexdigest()
+0660 |                         if key in hashes and hashes[key] != digest:
+0661 |                             raise RuntimeError(f"A/B prompt mismatch: {key}")
+0662 |                         hashes[key] = digest
+0663 |                     measured = run_batch(args, telemetry, args.url, args.model_alias,
+0664 |                                          prompts_for_batch, max_tokens, "confirmation", cfg,
+0665 |                                          len(confirmation_rows),
+0666 |                                          {"block": block, "condition": condition, "order": position + 1})
+0667 |                     for row in measured:
+0668 |                         n = row["context_bucket"]
+0669 |                         row.update({"block": block, "condition": condition, "order": position + 1,
+0670 |                                     "context_bucket": n, "pair_id": f"confirm-{block:02d}-{n}"})
+0671 |                         confirmation_rows.append(row)
+0672 |                     write_jsonl(args.output / "confirmation.jsonl", confirmation_rows)
+0673 |                     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+0674 |                 finally:
+0675 |                     stop_server(proc, log)
+0676 |         write_jsonl(args.output / "confirmation.jsonl", confirmation_rows)
+0677 |     expected_confirmation_requests = confirmation_block_count * 3 * 2
+0678 |     if len(confirmation_rows) != expected_confirmation_requests or not all(r.get("valid") for r in confirmation_rows):
+0679 |         raise RuntimeError("confirmation incomplete/invalid; campaign retained with complete=false")
+0680 |     confirm_index = {(row.get("pair_id"), row.get("context_bucket"), row.get("condition")): row
+0681 |                      for row in confirmation_rows}
+0682 |     for block in range(1, confirmation_block_count + 1):
+0683 |         for context in (128, 1024, 4096):
+0684 |             pair_id = f"confirm-{block:02d}-{context}"
+0685 |             a = confirm_index[(pair_id, context, "A")]
+0686 |             b = confirm_index[(pair_id, context, "B")]
+0687 |             if (not isinstance(a.get("prompt_tokens"), int) or a["prompt_tokens"] <= 0
+0688 |                     or a.get("prompt_tokens") != b.get("prompt_tokens")
+0689 |                     or a.get("prompt_sha256") != b.get("prompt_sha256")):
+0690 |                 raise RuntimeError(f"confirmation A/B prompt mismatch or missing usage: {pair_id}")
+0691 |     manifest["complete"] = True
+0692 |     manifest["completed_utc"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+0693 |     (args.output / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+0694 |     make_demo(args.output)
+0695 |     return args.output
+0696 |
 0697 |
-0698 |
-0699 | def choose_factor(rows, factor, current, candidates_cfg, min_repetitions=3):
-0700 |     configs = [current] + candidates_cfg
-0701 |     scores = []
-0702 |     for cfg in configs:
-0703 |         selected = [r for r in rows if r.get("config") == cfg]
-0704 |         by_context = {n: [r for r in selected if r.get("context_bucket") == n] for n in (128, 1024, 4096)}
-0705 |         valid = all(len(by_context[n]) == min_repetitions and all(r.get("valid") for r in by_context[n])
-0706 |                     for n in by_context)
-0707 |         ttft1024 = median([r.get("ttft_s") for r in by_context[1024]
-0708 |                            if isinstance(r.get("ttft_s"), (int, float))])
-0709 |         decode1024 = median([r.get("decode_tokens_s") for r in by_context[1024]
-0710 |                              if isinstance(r.get("decode_tokens_s"), (int, float))])
-0711 |         stable = valid and all(isinstance(by_context[n][i].get("decode_tokens_s"), (int, float))
-0712 |                                for n in by_context for i in range(min_repetitions))
-0713 |         qualifies = stable and isinstance(ttft1024, (int, float)) and ttft1024 <= 1.0 \
-0714 |             and isinstance(decode1024, (int, float)) and decode1024 >= 20
-0715 |         scores.append((qualifies, stable, ttft1024 if isinstance(ttft1024, (int, float)) else float("inf"),
-0716 |                        decode1024 or 0, cfg))
-0717 |     eligible = [s for s in scores if s[0]]
-0718 |     if eligible:
-0719 |         return min(eligible, key=lambda x: (x[2], x[4] != current, -x[3]))[-1]
-0720 |     stable = [s for s in scores if s[1]]
-0721 |     if stable:
-0722 |         return max(stable, key=lambda x: (x[3], x[4] == current))[-1]
-0723 |     return dict(current)
-0724 |
-0725 |
-0726 | def make_demo(output):
-0727 |     rows = [json.loads(line) for line in (output / "confirmation.jsonl").read_text().splitlines() if line]
-0728 |     result = {"confirmation_requests": len(rows), "valid_requests": sum(bool(r.get("valid")) for r in rows),
-0729 |               "ttft_s": [r.get("ttft_s") for r in rows], "decode_tokens_s": [r.get("decode_tokens_s") for r in rows],
-0730 |               "effective_tokens_s": [r.get("effective_tokens_s") for r in rows],
-0731 |               "context_tokens": [r.get("context_bucket") for r in rows],
-0732 |               "note": "resumo da confirmação; ver protocolo no manifest.json"}
-0733 |     (output / "demo-summary.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-0734 |
-0735 |
-0736 | def parse_args(argv=None):
-0737 |     p = argparse.ArgumentParser(description=__doc__)
-0738 |     p.add_argument("--model-path", type=Path, required=True)
-0739 |     p.add_argument("--model-alias", default="p2-local")
-0740 |     p.add_argument("--server-bin", default="llama-server")
-0741 |     p.add_argument("--server-extra", nargs="*", default=[])
-0742 |     p.add_argument("--server-extra-json", default="[]")
-0743 |     p.add_argument("--host", default="127.0.0.1")
-0744 |     p.add_argument("--port", type=int, default=8080)
-0745 |     p.add_argument("--url", default="http://127.0.0.1:8080")
-0746 |     p.add_argument("--context", type=int, default=8192)
-0747 |     p.add_argument("--initial-layers", type=int, default=999)
-0748 |     p.add_argument("--total-layers", type=int)
-0749 |     p.add_argument("--max-tokens", type=int, default=128)
-0750 |     p.add_argument("--startup-timeout", type=int, default=1800)
-0751 |     p.add_argument("--telemetry-interval", type=float, default=1.0)
-0752 |     p.add_argument("--gpu-index", type=int)
-0753 |     p.add_argument("--require-gpu", action=argparse.BooleanOptionalAction, default=True)
-0754 |     p.add_argument("--smoke", action="store_true", help="reduced technical validation; never an academic result")
-0755 |     p.add_argument("--seed", type=int, default=20261201)
-0756 |     p.add_argument("--output", type=Path, default=ROOT / "results" / "p2-campaign")
-0757 |     args = p.parse_args(argv)
-0758 |     try:
-0759 |         extras = json.loads(args.server_extra_json)
-0760 |         if not isinstance(extras, list) or not all(isinstance(v, str) for v in extras):
-0761 |             raise ValueError("must be a JSON string array")
-0762 |         args.server_extra = extras + args.server_extra
-0763 |     except (json.JSONDecodeError, ValueError) as exc:
-0764 |         p.error(f"invalid --server-extra-json: {exc}")
-0765 |     return args
-0766 |
-0767 |
-0768 | if __name__ == "__main__":
-0769 |     try:
-0770 |         print(execute(parse_args()))
-0771 |     except Exception as exc:
-0772 |         print(f"p2 campaign failed: {exc}", file=sys.stderr)
-0773 |         sys.exit(2)
+0698 | def median(values):
+0699 |     values = sorted(values)
+0700 |     if not values:
+0701 |         return None
+0702 |     n = len(values)
+0703 |     return values[n // 2] if n % 2 else (values[n // 2 - 1] + values[n // 2]) / 2
+0704 |
+0705 |
+0706 | def choose_factor(rows, factor, current, candidates_cfg, min_repetitions=3):
+0707 |     configs = [current] + candidates_cfg
+0708 |     scores = []
+0709 |     for cfg in configs:
+0710 |         selected = [r for r in rows if r.get("config") == cfg]
+0711 |         by_context = {n: [r for r in selected if r.get("context_bucket") == n] for n in (128, 1024, 4096)}
+0712 |         valid = all(len(by_context[n]) == min_repetitions and all(r.get("valid") for r in by_context[n])
+0713 |                     for n in by_context)
+0714 |         ttft1024 = median([r.get("ttft_s") for r in by_context[1024]
+0715 |                            if isinstance(r.get("ttft_s"), (int, float))])
+0716 |         decode1024 = median([r.get("decode_tokens_s") for r in by_context[1024]
+0717 |                              if isinstance(r.get("decode_tokens_s"), (int, float))])
+0718 |         stable = valid and all(isinstance(by_context[n][i].get("decode_tokens_s"), (int, float))
+0719 |                                for n in by_context for i in range(min_repetitions))
+0720 |         qualifies = stable and isinstance(ttft1024, (int, float)) and ttft1024 <= 1.0 \
+0721 |             and isinstance(decode1024, (int, float)) and decode1024 >= 20
+0722 |         scores.append((qualifies, stable, ttft1024 if isinstance(ttft1024, (int, float)) else float("inf"),
+0723 |                        decode1024 or 0, cfg))
+0724 |     eligible = [s for s in scores if s[0]]
+0725 |     if eligible:
+0726 |         return min(eligible, key=lambda x: (x[2], x[4] != current, -x[3]))[-1]
+0727 |     stable = [s for s in scores if s[1]]
+0728 |     if stable:
+0729 |         return max(stable, key=lambda x: (x[3], x[4] == current))[-1]
+0730 |     return dict(current)
+0731 |
+0732 |
+0733 | def make_demo(output):
+0734 |     rows = [json.loads(line) for line in (output / "confirmation.jsonl").read_text().splitlines() if line]
+0735 |     result = {"confirmation_requests": len(rows), "valid_requests": sum(bool(r.get("valid")) for r in rows),
+0736 |               "ttft_s": [r.get("ttft_s") for r in rows], "decode_tokens_s": [r.get("decode_tokens_s") for r in rows],
+0737 |               "effective_tokens_s": [r.get("effective_tokens_s") for r in rows],
+0738 |               "context_tokens": [r.get("context_bucket") for r in rows],
+0739 |               "note": "resumo da confirmação; ver protocolo no manifest.json"}
+0740 |     (output / "demo-summary.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+0741 |
+0742 |
+0743 | def parse_args(argv=None):
+0744 |     p = argparse.ArgumentParser(description=__doc__)
+0745 |     p.add_argument("--model-path", type=Path, required=True)
+0746 |     p.add_argument("--model-alias", default="p2-local")
+0747 |     p.add_argument("--server-bin", default="llama-server")
+0748 |     p.add_argument("--server-extra", nargs="*", default=[])
+0749 |     p.add_argument("--server-extra-json", default="[]")
+0750 |     p.add_argument("--host", default="127.0.0.1")
+0751 |     p.add_argument("--port", type=int, default=8080)
+0752 |     p.add_argument("--url", default="http://127.0.0.1:8080")
+0753 |     p.add_argument("--context", type=int, default=8192)
+0754 |     p.add_argument("--initial-layers", type=int, default=999)
+0755 |     p.add_argument("--total-layers", type=int)
+0756 |     p.add_argument("--max-tokens", type=int, default=128)
+0757 |     p.add_argument("--startup-timeout", type=int, default=1800)
+0758 |     p.add_argument("--telemetry-interval", type=float, default=1.0)
+0759 |     p.add_argument("--gpu-index", type=int)
+0760 |     p.add_argument("--require-gpu", action=argparse.BooleanOptionalAction, default=True)
+0761 |     p.add_argument("--smoke", action="store_true", help="reduced technical validation; never an academic result")
+0762 |     p.add_argument("--seed", type=int, default=20261201)
+0763 |     p.add_argument("--output", type=Path, default=ROOT / "results" / "p2-campaign")
+0764 |     args = p.parse_args(argv)
+0765 |     try:
+0766 |         extras = json.loads(args.server_extra_json)
+0767 |         if not isinstance(extras, list) or not all(isinstance(v, str) for v in extras):
+0768 |             raise ValueError("must be a JSON string array")
+0769 |         args.server_extra = extras + args.server_extra
+0770 |     except (json.JSONDecodeError, ValueError) as exc:
+0771 |         p.error(f"invalid --server-extra-json: {exc}")
+0772 |     return args
+0773 |
+0774 |
+0775 | if __name__ == "__main__":
+0776 |     try:
+0777 |         print(execute(parse_args()))
+0778 |     except Exception as exc:
+0779 |         print(f"p2 campaign failed: {exc}", file=sys.stderr)
+0780 |         sys.exit(2)
 ```
 
 ## scripts/p2_telemetry.py

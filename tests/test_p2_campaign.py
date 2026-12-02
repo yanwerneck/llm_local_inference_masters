@@ -103,6 +103,10 @@ class P2CampaignTests(unittest.TestCase):
         argv = p2.server_args(args, cfg)
         self.assertEqual(argv[argv.index("-t") + 1], "5")
         self.assertEqual(argv[argv.index("-tb") + 1], "5")
+        self.assertEqual(argv[argv.index("--device") + 1], "CUDA0")
+        self.assertEqual(argv[argv.index("-lv") + 1], "4")
+        smoke = p2.parse_args(["--model-path", "model.gguf", "--smoke", "--no-require-gpu"])
+        self.assertNotIn("--device", p2.server_args(smoke, cfg))
 
 
 if __name__ == "__main__":
