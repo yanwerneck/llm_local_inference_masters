@@ -76,6 +76,34 @@ class P2CampaignTests(unittest.TestCase):
         self.assertTrue(args.smoke)
         self.assertFalse(args.require_gpu)
 
+    def test_cpu_quota_caps_threads_and_unlimited_uses_affinity(self):
+        self.assertEqual(p2.effective_cpu_count(32, 5.1), 5)
+        self.assertEqual(p2.effective_cpu_count(32, None), 32)
+        self.assertEqual(p2.effective_cpu_count(32, 0.5), 1)
+        self.assertEqual(p2.effective_cpu_count(4, 8.0), 4)
+
+    def test_reads_cgroup_v2_and_v1_cpu_quota(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cpu.max").write_text("510000 100000\n")
+            self.assertAlmostEqual(p2.cgroup_cpu_quota_cores(root), 5.1)
+            (root / "cpu.max").write_text("max 100000\n")
+            self.assertIsNone(p2.cgroup_cpu_quota_cores(root))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cpu = root / "cpu"
+            cpu.mkdir()
+            (cpu / "cpu.cfs_quota_us").write_text("250000")
+            (cpu / "cpu.cfs_period_us").write_text("100000")
+            self.assertAlmostEqual(p2.cgroup_cpu_quota_cores(root), 2.5)
+
+    def test_server_sets_generation_and_batch_threads_together(self):
+        args = p2.parse_args(["--model-path", "model.gguf"])
+        cfg = {"layers": 28, "threads": 5, "batch": 256, "ubatch": 128, "flash_attention": False}
+        argv = p2.server_args(args, cfg)
+        self.assertEqual(argv[argv.index("-t") + 1], "5")
+        self.assertEqual(argv[argv.index("-tb") + 1], "5")
+
 
 if __name__ == "__main__":
     unittest.main()

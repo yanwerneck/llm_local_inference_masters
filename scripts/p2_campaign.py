@@ -147,6 +147,7 @@ def server_args(args, cfg):
             "--ctx-size", str(args.context), "--parallel", "1", "--jinja",
             "--alias", args.model_alias,
             "--n-gpu-layers", str(cfg["layers"]), "-t", str(cfg["threads"]),
+            "-tb", str(cfg["threads"]),
             "-b", str(cfg["batch"]), "-ub", str(cfg["ubatch"]),
             "--flash-attn", "on" if cfg["flash_attention"] else "off"] + args.server_extra
 
@@ -200,7 +201,7 @@ def start_and_wait(url, proc, timeout, telemetry, metadata, rows, output, log_pa
 
 
 def baseline(args):
-    cores = visible_cpu_count()
+    cores = effective_cpu_count()
     return {"layers": args.initial_layers, "threads": cores, "batch": 256, "ubatch": 128, "flash_attention": False}
 
 
@@ -208,7 +209,7 @@ def candidates(args, base):
     total = args.total_layers
     max_layers = total if total is not None else read_gguf_block_count(args.model_path)
     half_layers = max(1, max_layers // 2)
-    cores = visible_cpu_count()
+    cores = effective_cpu_count()
     half_threads = max(1, cores // 2)
     options = [
         ("layers", [half_layers, max_layers]),
@@ -231,7 +232,7 @@ def candidates(args, base):
     return rows
 
 
-def visible_cpu_count():
+def affinity_cpu_count():
     if hasattr(os, "sched_getaffinity"):
         try:
             return max(1, len(os.sched_getaffinity(0)))
@@ -245,6 +246,35 @@ def visible_cpu_count():
     except (ImportError, OSError, AttributeError, NotImplementedError):
         pass
     return max(1, os.cpu_count() or 1)
+
+
+def cgroup_cpu_quota_cores(cgroup_root=Path("/sys/fs/cgroup")):
+    """Return a finite cgroup CPU quota in cores, or None when unlimited."""
+    try:
+        quota, period = (cgroup_root / "cpu.max").read_text().split()[:2]
+        if quota != "max":
+            quota_value, period_value = int(quota), int(period)
+            return quota_value / period_value if quota_value > 0 and period_value > 0 else None
+    except (OSError, ValueError, IndexError):
+        pass
+    for directory in (cgroup_root / "cpu", cgroup_root):
+        try:
+            quota_value = int((directory / "cpu.cfs_quota_us").read_text().strip())
+            period_value = int((directory / "cpu.cfs_period_us").read_text().strip())
+            if quota_value > 0 and period_value > 0:
+                return quota_value / period_value
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def effective_cpu_count(affinity_count=None, quota_cores=None):
+    """Cap affinity CPUs by the floor of quota, retaining at least one CPU."""
+    affinity_count = affinity_count if affinity_count is not None else affinity_cpu_count()
+    quota_cores = cgroup_cpu_quota_cores() if quota_cores is None else quota_cores
+    if quota_cores is None:
+        return max(1, affinity_count)
+    return max(1, min(affinity_count, int(quota_cores)))
 
 
 def write_jsonl(path, rows):
@@ -318,9 +348,11 @@ def check_preflight(args):
         version = match.group(1).strip() if match else (version_text.splitlines()[0] if version_text else None)
     except (OSError, subprocess.SubprocessError):
         version = None
+    affinity_count = affinity_cpu_count()
+    quota_cores = cgroup_cpu_quota_cores()
     equipment = {"platform": platform.platform(), "cpu_model": platform.processor() or None,
                  "logical_cpu_count": os.cpu_count(), "allowed_cpu_ids": None,
-                 "cpu_affinity_method": None,
+                 "cpu_affinity_method": None, "cgroup_cpu_quota_cores": quota_cores,
                  "gpu": None}
     try:
         if hasattr(os, "sched_getaffinity"):
@@ -362,6 +394,8 @@ def check_preflight(args):
     equipment["selected_gpu_index"] = args.gpu_index
     equipment["allowed_cpu_count"] = (len(equipment["allowed_cpu_ids"])
                                        if equipment["allowed_cpu_ids"] is not None else None)
+    equipment["effective_cpu_count_for_benchmark"] = effective_cpu_count(
+        equipment["allowed_cpu_count"] or affinity_count, quota_cores)
     return {"host": platform.node(), "platform": platform.platform(), "cpu_count": os.cpu_count(),
             "model_path": str(args.model_path), "model_bytes": args.model_path.stat().st_size,
             "model_sha256": digest.hexdigest(), "model_block_count": block_count,
@@ -418,6 +452,10 @@ def collect_diagnostics(args, telemetry, prompts, cfg, metadata, start_index):
 
 def start_server(args, cfg, log_path):
     log = log_path.open("ab")
+    log.write(("P2_EFFECTIVE_THREADS " + json.dumps(
+        {"threads_generation": cfg["threads"], "threads_batch": cfg["threads"],
+         "cgroup_cpu_quota_cores": cgroup_cpu_quota_cores()}, sort_keys=True) + "\n").encode())
+    log.flush()
     env = os.environ.copy()
     if args.require_gpu and args.gpu_index is not None:
         env["CUDA_VISIBLE_DEVICES"] = str(args.gpu_index)
