@@ -10,10 +10,9 @@
 
 Concluir o diagnóstico e a correção dos Makefiles do benchmark no RunPod, usando testes rápidos e preservando as alterações existentes. A execução prevista neste documento foi concluída no pod; os itens que permanecem são operações externas ou experimentos deliberadamente não executados, como upload, build/quantização e profiling bloqueado pelo host.
 
-- Workspace local: `/Users/yanwerneck/projects/master_ai_uff/llm_inference_2026_02`.
-- Repositório Git real local: `/Users/yanwerneck/projects/master_ai_uff/llm_inference_2026_02/chatbot-runtime-bench`.
+- Diretório de execução local: raiz do checkout (`git rev-parse --show-toplevel`).
 - Repositório no pod: `/workspace/llm_local_inference_masters`.
-- Acesso: `ssh -tt -o ConnectTimeout=15 -o BatchMode=yes m87zg5huybxfa7-64410ff1@ssh.runpod.io -i ~/.ssh/id_ed25519`.
+- Acesso: `ssh -tt -o ConnectTimeout=15 -o BatchMode=yes USUARIO_DO_POD@ssh.runpod.io -i ~/.ssh/id_ed25519`.
 - O gateway RunPod exige PTY. A tentativa sem `-tt` retornou `Your SSH client doesn't support PTY`. Não presumir suporte a SCP/SFTP; a sincronização desta sessão utilizou payload pela sessão SSH.
 - Pod: GNU Make 4.3; RTX 3090 com cerca de 24 GB de VRAM; GGUF Qwen 7B disponível, 14B ausente.
 - Cliente do benchmark: `/workspace/llm_local_inference_masters/.venv/bin/python`. Há um venv antigo em `/workspace/chatbot-runtime-bench/.venv`; não confundir os dois checkouts.

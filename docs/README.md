@@ -8,7 +8,9 @@ Explica o que é medido e como interpretar os resultados.
 
 - [Bench explicado — HTML](benchmark/bench-explicado.html) · [fonte Markdown](benchmark/bench-explicado.md)
 - [Metodologia — HTML](benchmark/metodologia.html) · [fonte Markdown](benchmark/metodologia.md)
-- [Protocolo P2 llama.cpp](benchmark/protocolo-p2-llama.md) · campanha serial, validação e demonstração A/B
+- [Comparação de llama.cpp, Ollama e vLLM em configuração padrão](benchmark/comparacao-defaults.md)
+- [Protocolo de ajuste do llama.cpp](benchmark/protocolo-p2-llama.md) · campanha serial, validação e comparação A/B
+- [Como gerar o relatório do Trabalho 2](benchmark/relatorio-p2-llama.md) · métricas, diferenças pareadas e gráficos
 - [Resultados da rodada no Pod](benchmark/resultados-pod-20260922.md)
 
 ## Make e execução
